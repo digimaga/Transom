@@ -75,9 +75,10 @@ private enum AXRegression {
             context.worker.focus(context.token, permit: permit) { continuation.resume(returning: $0) }
         }
     }
-    @MainActor static func moved(_ context: AXTestContext, permit: OperationPermit) async -> Result<Rect, Error> {
+    @MainActor static func moved(_ context: AXTestContext, permit: OperationPermit,
+                                 thorough: Bool = true) async -> Result<Rect, Error> {
         await withCheckedContinuation { continuation in
-            context.worker.move(context.token, to: Point(x: 120, y: 130), thorough: true,
+            context.worker.move(context.token, to: Point(x: 120, y: 130), thorough: thorough,
                                 permit: permit) { continuation.resume(returning: $0) }
         }
     }
@@ -231,6 +232,26 @@ private enum AXRegression {
         let reserveResult = await reserved(reserveContext, permit: OperationPermit())
         check(succeeded(reserveResult), "reserve normal control")
         check(AXFixture.writes == ["position"], "reserve normal one position write")
+    }
+
+    @MainActor static func quickMoveFrontmostCases() async {
+        let foreign = context()
+        AXFixture.frontmostPID = AXFixture.pid + 1
+        let foreignResult = await moved(foreign, permit: OperationPermit(), thorough: false)
+        check(failed(foreignResult), "quick move rejects other frontmost PID with same focused window")
+        check(AXFixture.writes.isEmpty, "quick move foreign frontmost sends zero position writes")
+
+        let normal = context()
+        let normalResult = await moved(normal, permit: OperationPermit(), thorough: false)
+        check(succeeded(normalResult), "quick move accepts target frontmost PID")
+        check(AXFixture.writes == ["position"], "quick move normal frontmost writes position once")
+
+        let cancelled = context()
+        let permit = OperationPermit()
+        AXFixture.readHook = { if $0 == "focusedPID" { permit.cancel() } }
+        let cancelledResult = await moved(cancelled, permit: permit, thorough: false)
+        check(failed(cancelledResult), "quick move cancellation during frontmost read fails")
+        check(AXFixture.writes.isEmpty, "quick move cancellation after frontmost read sends zero writes")
     }
 
     @MainActor static func placementCases() async {
@@ -436,6 +457,7 @@ private enum AXRegression {
         await AXRegression.focusCases()
         await AXRegression.actionCases()
         await AXRegression.cancellationCases()
+        await AXRegression.quickMoveFrontmostCases()
         await AXRegression.placementCases()
         await AXRegression.scanCases()
         await AXRegression.menuCases()

@@ -56,6 +56,7 @@ final class AppController: NSObject, NSMenuDelegate {
     /// Independent vertical restoration, so using the maximize button does not overwrite it.
     private var verticalRestoreFrames: [WindowToken: MaximizeHistory] = [:]
     private var extraPermits: [OperationPermit] = []
+    private var pendingActivation: (token: WindowToken, permit: OperationPermit)?
     private var lastFrontmostPID: Int32?
     /// nil means the bar follows the system accent; a stored colour overrides it for the focused window.
     private var accentColor: NSColor?
@@ -166,6 +167,7 @@ final class AppController: NSObject, NSMenuDelegate {
             if let target = self.menus.target, target.pid != pid { self.menus.cancel() }
             if let target = self.drag.target, target.pid != pid { self.drag.cancel() }
             if let target = self.reserveTarget, target.pid != pid { self.reservePermit?.cancel() }
+            if let target = self.pendingActivation?.token, target.pid != pid { self.cancelPendingActivation() }
             if let pid { self.dirtyApplications.insert(pid) }
             self.fastPollUntil = ProcessInfo.processInfo.systemUptime + 0.3
             self.requestMetadata()
@@ -260,6 +262,7 @@ final class AppController: NSObject, NSMenuDelegate {
     }
     private func retire(_ pid: Int32) {
         guard let state = workers.removeValue(forKey: pid) else { return }
+        if pendingActivation?.token.pid == pid { cancelPendingActivation() }
         state.worker.stop()
         AXObserverHub.shared.remove(pid: pid)
         dirtyApplications.remove(pid)
@@ -344,7 +347,7 @@ final class AppController: NSObject, NSMenuDelegate {
     }
     private func transition() {
         quarantineUntil = ProcessInfo.processInfo.systemUptime + 0.45
-        menus.cancel(); drag.cancel(); reservePermit?.cancel()
+        menus.cancel(); drag.cancel(); reservePermit?.cancel(); cancelPendingActivation()
         panels.values.forEach { $0.hide() }
         metadata = nil
         dirtyApplications.formUnion(workers.keys)
@@ -358,7 +361,7 @@ final class AppController: NSObject, NSMenuDelegate {
         globalMouseMonitor = nil
         interactionUntil = 0
         tracker.stop()
-        menus.cancel(); drag.cancel(); reservePermit?.cancel()
+        menus.cancel(); drag.cancel(); reservePermit?.cancel(); cancelPendingActivation()
         extraPermits.forEach { $0.cancel() }; extraPermits.removeAll()
         for pid in Array(workers.keys) { retire(pid) }
         panels.values.forEach { $0.close() }; panels.removeAll()
@@ -474,11 +477,13 @@ final class AppController: NSObject, NSMenuDelegate {
                                        height: CGFloat(barHeight))
         panel.headerView.onMenu = { [weak self, weak panel] headings, anchor in
             guard let self, let panel else { return }
+            self.cancelPendingActivation()
             self.drag.cancel()
             self.menus.request(target: token, headings: headings, panel: panel, anchor: anchor)
         }
         panel.headerView.onActivate = { [weak self] in self?.activate(token) }
         panel.headerView.onDragBegan = { [weak self, weak panel] mouseDownPoint in
+            self?.cancelPendingActivation()
             guard let self, let panel, self.valid(token), let worker = self.worker(for: token),
                   let frame = panel.targetFrame, let geometry = ScreenGeometry.current() else { return }
             self.menus.cancel()
@@ -498,6 +503,7 @@ final class AppController: NSObject, NSMenuDelegate {
     /// Minimize / close through the window's own standard button. Only the exact window can be hit; the
     /// request is sent once and never retried (a close may be answered by the app's own save dialog).
     private func pressWindowButton(_ token: WindowToken, attribute: String) {
+        cancelPendingActivation()
         guard valid(token), let worker = worker(for: token) else { return }
         menus.cancel(); drag.cancel()
         let permit = OperationPermit(lifetime: 3)
@@ -514,6 +520,7 @@ final class AppController: NSObject, NSMenuDelegate {
     /// Windows-style maximize: fill the usable screen area below the header; pressing again restores the
     /// frame recorded here. This is the explicit user command that authorizes moving/resizing this window.
     private func toggleMaximize(_ token: WindowToken) {
+        cancelPendingActivation()
         guard valid(token), let worker = worker(for: token),
               let actual = metadata?.byID[token.windowID]?.frame,
               let geometry = ScreenGeometry.current(),
@@ -550,6 +557,7 @@ final class AppController: NSObject, NSMenuDelegate {
     /// x and width and stretches from just below the bar to the bottom of the usable screen area.
     /// Pressing it again restores the frame recorded here, like the maximize button.
     private func toggleVerticalMaximize(_ token: WindowToken) {
+        cancelPendingActivation()
         guard valid(token), let worker = worker(for: token),
               let actual = metadata?.byID[token.windowID]?.frame,
               let geometry = ScreenGeometry.current(),
@@ -588,6 +596,7 @@ final class AppController: NSObject, NSMenuDelegate {
     /// The context-menu counterpart of "reserve space": the same explicit user command for ONE window,
     /// run on the bar it was chosen from rather than the frontmost window.
     private func reserveOnBar(_ token: WindowToken) {
+        cancelPendingActivation()
         guard valid(token), let worker = worker(for: token),
               let actual = metadata?.byID[token.windowID]?.frame,
               let geometry = ScreenGeometry.current(),
@@ -620,6 +629,7 @@ final class AppController: NSObject, NSMenuDelegate {
     /// bar space): activate the app, pass the strict AX focus check, then set position/size once.
     private func reposition(_ token: WindowToken, worker: AXAppWorker, actual: Rect, desired: Rect,
                             completion: @escaping @MainActor (Result<Rect, Error>) -> Void) {
+        cancelPendingActivation()
         let permit = OperationPermit(lifetime: 5)
         reservePermit = permit; reserveTarget = token
         _ = NSRunningApplication(processIdentifier: token.pid)?.activate() // best effort; focus() verifies
@@ -644,20 +654,31 @@ final class AppController: NSObject, NSMenuDelegate {
             : NSLocalizedString("アプリが配置を補正しました。実際の配置を確認してください。", comment: "Status: app adjusted the requested placement"))
     }
     private func removePanel(_ token: WindowToken) {
+        if pendingActivation?.token == token { cancelPendingActivation() }
         menus.cancel(ifTarget: token)
         if drag.target == token { drag.cancel() }
         panels.removeValue(forKey: token)?.close()
         restoreFrames[token] = nil
         verticalRestoreFrames[token] = nil
     }
+    private func cancelPendingActivation() {
+        pendingActivation?.permit.cancel()
+        pendingActivation = nil
+    }
     private func activate(_ token: WindowToken) {
+        cancelPendingActivation()
         guard valid(token), let worker = worker(for: token) else { return }
         let permit = OperationPermit(lifetime: 3)
+        pendingActivation = (token, permit)
         extraPermits.append(permit)
         _ = NSRunningApplication(processIdentifier: token.pid)?.activate() // best effort; focus() verifies
         worker.focus(token, permit: permit) { [weak self] result in
-            if case .failure(let error) = result { self?.status(error.localizedDescription) }
+            guard let self, self.pendingActivation?.permit === permit else { permit.cancel(); return }
+            self.pendingActivation = nil
+            let current = permit.isValid()
             permit.cancel()
+            guard current else { return }
+            if case .failure(let error) = result { self.status(error.localizedDescription) }
         }
     }
     private func createStatusMenu() {
@@ -881,7 +902,7 @@ final class AppController: NSObject, NSMenuDelegate {
         return workers.values.flatMap(\.snapshots).first { $0.token.pid == pid && $0.focused && valid($0.token) }
     }
     @objc private func reserveFocused() {
-        menus.cancel(); drag.cancel(); reservePermit?.cancel()
+        menus.cancel(); drag.cancel(); reservePermit?.cancel(); cancelPendingActivation()
         guard let snapshot = focusedCandidate(), let worker = worker(for: snapshot.token),
               let actual = metadata?.byID[snapshot.token.windowID]?.frame,
               let geometry = ScreenGeometry.current(),

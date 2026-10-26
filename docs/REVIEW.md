@@ -1,3 +1,33 @@
+# 2026-10-26：セキュリティ監査の要検証項目を再確認
+
+監査時の要検証10件を現行ソース・公式資料・有限のローカルfixtureで再確認した。攻撃者による権限境界の突破を確認したという意味ではない。操作上の不具合として再現した次の2件を根本修正した。実行条件・比較結果・未検証範囲は `VALIDATION.md` の同日記録を参照。
+
+|対象|確認した原因|修正|
+|---|---|---|
+|`AppController.activate.pendingFocusContextRevocation`|前面化待ちのpermitを閉じる・最小化と同じ一覧に保持するだけで、新しい操作・別アプリの前面化通知・Space切替で取り消していなかった|前面化のtarget/permitを個別に追跡し、操作の交替・対象破棄・中断で取り消す。古い完了通知は後続要求とstatusを変更しない。背景窓への明示的な閉じる・最小化は維持|
+|`drag.quick-focus-omits-frontmost`|簡易moveはアプリ内のfocused windowだけを確認し、他アプリが前面でも位置変更を送れた|簡易経路にも既存の前面PID照合を適用。AX読み取り後のpermit/lifetime確認を維持|
+
+独立レビューでは、配置処理の `reposition` 到達後だけでなく、空間確保・通常／縦最大化の入口で旧activationを取り消す必要があると指摘された。早期return経路を含めて修正・検査し、再レビューで追加の確定問題はなかった。2026-10-22に不採用とした `extraPermits` 全体の取消は採用していない。
+
+残る8件の扱い：
+
+|対象|確認と限界／変更しない理由|
+|---|---|
+|`AXAppWorker.scanNow.unboundedAXWindowsPostBudget`|実ソースの照合ブロックを抽出した有限probeでR×E比較を確認。疑似AX参照256記録×4096要素で1,048,576比較。実ウィンドウ参照のhash分布、OSが受理する件数、他アプリのUIへの影響は未確認。これだけでDoSや最適化の実効性を断定しない|
+|`AXHeaderUnboundedText`|実HeaderViewの有限文字列probeで更新・layoutを測定。未表示ビューの最大16384文字で0.983ms。文字量に比例する処理だけでは脆弱性とはいえず、OSから受信可能な文字量と実UIへの影響は別途検証が必要|
+|`AXMenuStore.children.beforeCardinalityLimit`|件数制限より前にAX配列全体を受け取る経路を確認。fixtureでは実IPCの応答サイズ・OSの制限を検証できない。根拠のない上限や切り詰めを追加しない|
+|`AXMenuUnboundedEntryText`|実makeMenuの有限probeで500件×16384文字の構築18.298msを観測。構築コストと実際にpopupした際のコスト、OSが返せる文字量は別の条件|
+|`axmenu.foreign-element-owner-unbound`|最終操作要素のPID照合はないが、権限のないアプリが他PIDの操作可能な参照を返せるという前提は未確認。SDKヘッダーにもこの成立を保証する契約は見つからない。疑似AX参照のfixtureをOS上の参照受け渡しの再現としない|
+|`ci.pr-code-implicit-token-scope`|workflowは通常の `pull_request` を使い、`pull_request_target` は使わない。公開リポジトリのfork PRに書込みtokenが渡るという主張はGitHubの標準契約と合わない。権限未指定のみで脆弱性とはしない。実行時tokenの権限ログ・設定は未取得|
+|`frametracker.visible-window-mainactor-cadence`|240 HzはTimerの設定値で、実測負荷ではない。ダミーCG応答の速度を実WindowServer性能へ読み替えない。実GUIへの負荷試験は未実施|
+|`windowserver.full-list-mainactor-cardinality`|全窓の順序・枠はバーの重なりを拒否する安全判定に必要。件数比例の読込みだけで脆弱性とせず、MainActorから移す変更や入力の間引きは行わない。実WindowServer性能は未検証|
+
+CIの判断は [GitHubのtoken権限計算](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#how-permissions-are-calculated-for-a-workflow-job) と [forkの権限設定](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository#enabling-workflows-for-forks-of-private-repositories) に基づく。forkへ書込みtokenを渡す設定はprivate repository向けであり、公開fork PRの標準動作と混同しない。
+
+正確なwindow ID・processInstance・incarnation、アプリ別AXキュー、AXPressの一回実行は維持した。新しいfallback、タイムアウト、再試行、権限、依存パッケージは追加していない。既に送信したIPCを取り消せるという保証はなく、実AX・実GUIでの操作受入は未実施。
+
+---
+
 # 2026-10-22：高速追跡の所有者照合と検証スクリプトの互換性
 
 Sources全体、Tests、scripts、Resources、CIと開発文書を分担して確認し、Claude CLIをRead/Glob/Grepのみに制限してFable 5.1へ相談した。初回と追加相談の実行結果で `canonicalModel=claude-fable-5-1` を確認した。次の2件を根本修正した。

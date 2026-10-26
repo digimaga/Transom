@@ -118,16 +118,19 @@ def controller_source(read):
     controller = read("Sources/TransomApp/App/AppController.swift")
     runtime = read("Sources/TransomApp/App/RuntimeModels.swift")
     server = read("Sources/TransomApp/WindowServer/WindowServer.swift")
-    methods = ["follow(", "worker(for ", "snapshot(for ", "valid(", "toggleMaximize(",
+    methods = ["follow(", "worker(for ", "snapshot(for ", "valid(", "observeWorkspace()",
+               "cancelPendingActivation()", "activate(",
+               "pressWindowButton(", "toggleMaximize(",
                "toggleVerticalMaximize(", "reserveOnBar(", "reposition(", "focusedCandidate()",
                "scan(pid:", "trackedWindowIDs()", "recordInteraction()", "transition()",
                "observeMouseInteraction()", "suspend()"]
     bodies = [declaration(controller, "private func " + marker) for marker in methods]
     bodies.append(declaration(controller, "@objc private func reserveFocused()"))
     bodies = [re.sub(r"\bNSEvent\b", "FixtureEvent", body) for body in bodies]
-    storage_names = ["workers", "panels", "metadata", "enabled", "trusted", "running", "quarantineUntil",
+    storage_names = ["workers", "panels", "metadata", "enabled", "trusted", "running", "sleeping",
+                     "inactiveSession", "notificationTokens", "lastApplicationsRefresh", "quarantineUntil",
                      "dirtyApplications", "reservePermit", "reserveTarget", "restoreFrames", "verticalRestoreFrames",
-                     "extraPermits", "fastPollUntil", "lastFrontmostPID", "barHeight", "interactionUntil",
+                     "extraPermits", "pendingActivation", "fastPollUntil", "lastFrontmostPID", "barHeight", "interactionUntil",
                      "localMouseMonitor", "globalMouseMonitor"]
     fields = []
     for name in storage_names:

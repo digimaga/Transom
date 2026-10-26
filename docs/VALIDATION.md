@@ -1,5 +1,35 @@
 # 検証結果 — 作成環境
 
+## 2026-10-26：監査の要検証項目と操作競合2件の修正
+
+環境：macOS 27.0.1（26A434）／arm64／Xcode 27.1（27A9275）／Swift 6.4（swiftlang-6.4.0.34.1）・言語モード5。比較基点は `5a8ae15c10d62ad349c9197e437154d8797be3e2`。修正分類は根本修正。10件の判断は `REVIEW.md` の同日記録を参照。
+
+ユーザーの許可を得て、監査スキルの完全隔離要件に例外を設け、一時コピーでテスト・buildを実施した。OSのsandboxで外部通信とコピー外への書込み、ホストのホームディレクトリ参照、AX serverへの接続を禁止。環境変数は空からallowlistで設定し、HOME・TMPDIR・cacheをscratch内に置いた。CPU時間180秒／process、wall-clock 600秒／command、file-size 2 GiB、open files 256、core dumpなし、build並列数2。メモリ・総ディスク量のOS強制上限はない。実アプリ・ユーザーのウィンドウ・TCC設定は操作していない。
+
+ビルド環境上の制約：既定の `swiftbuild` エンジンは256 MiBおよび2 GiBのfile-size制限下で `Filesize limit exceeded: 25` により失敗した。原因となるファイルは特定しておらず、ソース不具合とは判定していない。以降は一時的なxcrun shimでbuild/testへ `--disable-sandbox --build-system native -j 2` を付加した。外側のOS sandboxは有効なまま。リポジトリの検証・ビルドスクリプトにこの設定は追加していない。`native` は現ツールチェーンで非推奨であり、今回の成功を既定エンジンの成功には読み替えない。
+
+確認結果：
+
+- `/bin/bash scripts/verify.sh` が上記shim下で成功。Transom／TransomLabのコンパイル、Swift Testing 61件／13 suite、Regression 5群（AX 108/108、Controller 82/82、Menu 6/6、Gesture 2/2、Shell 2/2）がすべて成功。異なる粒度のassertion数を61件へ合算していない。
+- 簡易ドラッグの同一108 assertionを基点と修正版へ適用し、104/108 → 108/108。別アプリが前面で位置を書き込むこと、および前面PID読み取り中の取消後に書き込むことを、実AX workerと模擬AXの組合せで検出した。正常前面の位置変更1回は両版で成功。
+- 前面化要求の初回fixtureは修正前69/72で、新要求・別アプリ通知・Space切替の3取消条件が失敗。修正後は古い完了通知・後続操作の対照も加えて76/76。独立レビューで見つかった配置入口の早期returnについて、同一82 assertionを追加修正の前後で比較し79/82 → 82/82。既に空間がある／通常最大化済みで履歴なし／縦最大化済みで履歴なしの3経路が改善した。背景の閉じる・最小化permitと通常配置の対照は維持。
+- `/bin/bash scripts/build-app.sh` と `--lab` が同じ隔離コピー・native engineで成功。`CODESIGN_IDENTITY=-` により両bundleをad-hoc署名し、スクリプト内の `codesign --verify --strict` が成功。署名鍵・証明書は使用せず、bundleの起動・通常配置のアプリ差替えはしていない。
+- Codex Astraによる独立差分レビューを2回実施。初回の早期return指摘を修正し、再レビューで追加の確定問題なし。
+
+負荷候補の有限probe（単発計測であり、実機全体の性能保証ではない）：
+
+|対象|入力と観測|検証できないこと|
+|---|---|---|
+|scanの一覧照合|実ソースの照合ブロックを抽出し、CFEqualだけを計数。疑似AX参照R=256／E=4096で1,048,576比較、29.957ms。比較用CFSetは0.252ms、全13ケースで結果一致。同値な別参照と異なる参照も区別|疑似参照は存在しないPIDのapplication参照。実window参照のhash分布、実AXサーバーの受理件数、他アプリのUI遅延。CFSetへの本体変更はしていない|
+|Header文字列|実HeaderViewを未表示・window未接続のまま更新してlayout。2番目の見出しをASCII `W` 256／1024／4096／16384 UTF-16単位とし、warmup後の合計0.362／1.867／2.233／0.983ms|画面描画、実入力応答、複雑なUnicode、OSのAX文字量上限|
+|Menu文字列|実 `makeMenu` 本文を抽出し実NSMenuItemで構築。1件×16384文字は0.033ms、500件×256／4096／16384文字は1.265／5.628／18.298ms。単一long shortcutも構築可能。popupはしていない|メニュー表示・tracking・画面応答、実AX経由での受信可能量|
+
+probeのソース同一性をSHA-256で確認した。HeaderView `db200bcd343b9f9dfd7b062f389bfd851b3ded1d7574488f175c421326f7f57d`、RuntimeModels `c46c299af0a88d4c6407d73b24d8a82e978cb95679244b5c0f7f2d009bdf11df`、makeMenu本文 `09f53957f3d3b218b1d724bb24aa5f6a0150107f4683688424a15a3b0e6c6ce4`。初期化・warmupは文字列計測に含めない。
+
+隔離によりホスト側xcrun cacheへの書込み拒否が出力された。文字列probeでは内部helperの `sandbox_apply: Operation not permitted` も出力されたが、コンパイルと全測定はexit 0で完了した。これらの制約を外した環境と同じ性能とは主張しない。子ワーカーからのprobe起動は `preexec_fn` 例外で一度失敗し、親が同じ隔離runnerで実行して観測を得た。
+
+未検証：実AX IPC、他PIDのAX参照受け渡し、実WindowServerへの負荷、実マウス・実GUI・Spaces・複数画面・第三者アプリを含む `ACCEPTANCE.md`、Intel／他OS、既定swiftbuild engineの制限なし実行、GitHub Actionsの実効token権限。実行物と生成物は使い捨てscratchで扱い、確認した結果だけをこの記録へ残す。
+
 ## 2026-10-23：監査台帳に従ったテスト修正・補強
 
 環境：macOS 27.0.1（26A434）／arm64／Xcode 27.1（27A9275）／Swift 6.4（swiftlang-6.4.0.34.1）・言語モード5／標準bash 3.2.57。

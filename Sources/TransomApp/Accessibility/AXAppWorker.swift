@@ -236,10 +236,9 @@ final class AXAppWorker {
             throw TransomError.focusMismatch
         }, completion: completion)
     }
-    /// Between thorough checks of one drag: the exact window ID and that the window is still its
-    /// application's focused window. Standard/non-modal/non-minimized state was verified by the last
-    /// thorough check (at most a fraction of a second earlier) and cannot change without the focused
-    /// window changing or the drag being cancelled by an application switch.
+    /// Between thorough checks of one drag: the exact window ID, its app-local focused window,
+    /// and the system-wide frontmost app. The activation notification may not have cancelled the
+    /// drag yet, so app-local focus alone cannot authorize another position write.
     private func validateDragTarget(_ token: WindowToken) throws -> Record {
         let record = try exactRecord(token)
         let focused = AX.element(try AX.value(application, kAXFocusedWindowAttribute))
@@ -247,10 +246,15 @@ final class AXAppWorker {
             lastFocusMismatch = "focused-window"
             throw TransomError.focusMismatch
         }
+        let focusedPID = try frontmostPID()
+        guard focusedPID == token.pid else {
+            lastFocusMismatch = "frontmost-pid(observed=\(focusedPID.map(String.init) ?? "nil"))"
+            throw TransomError.focusMismatch
+        }
         return record
     }
     /// One step of a header drag. `thorough` runs the full focus/state validation and the settability
-    /// check; otherwise only the exact ID and focused-window identity are re-read, keeping each step to a
+    /// check; otherwise the exact ID, focused-window identity, and frontmost PID are re-read, keeping each step to a
     /// few AX round trips so the window keeps up with the mouse. Returns the frame the window actually
     /// took (an app may clamp or refuse the position), so the header can be placed on it right away.
     func move(_ token: WindowToken, to point: Point, thorough: Bool, permit: OperationPermit,

@@ -52,7 +52,25 @@ final class FixtureApplication {
 
 final class FixtureWorkspace {
     static let shared = FixtureWorkspace()
+    static let didLaunchApplicationNotification = Notification.Name("fixture.didLaunch")
+    static let didTerminateApplicationNotification = Notification.Name("fixture.didTerminate")
+    static let didHideApplicationNotification = Notification.Name("fixture.didHide")
+    static let didUnhideApplicationNotification = Notification.Name("fixture.didUnhide")
+    static let didActivateApplicationNotification = Notification.Name("fixture.didActivate")
+    static let activeSpaceDidChangeNotification = Notification.Name("fixture.activeSpaceChanged")
+    static let willSleepNotification = Notification.Name("fixture.willSleep")
+    static let didWakeNotification = Notification.Name("fixture.didWake")
+    static let sessionDidResignActiveNotification = Notification.Name("fixture.sessionResigned")
+    static let sessionDidBecomeActiveNotification = Notification.Name("fixture.sessionBecameActive")
+    static let applicationUserInfoKey = "fixture.application"
+    var notificationCenter = NotificationCenter()
     var frontmostApplication: FixtureApplication?
+    func postActivation(pid: Int32) {
+        let app = FixtureApplication(processIdentifier: pid)!
+        frontmostApplication = app
+        notificationCenter.post(name: Self.didActivateApplicationNotification, object: nil,
+                                userInfo: [Self.applicationUserInfoKey: app])
+    }
 }
 
 @MainActor final class HeaderPanel {
@@ -91,8 +109,11 @@ final class FixtureWorkspace {
 @MainActor final class AXAppWorker {
     let descriptor: ApplicationDescriptor
     var focusRequests: [WindowToken] = []
+    var focusPermits: [OperationPermit] = []
+    var buttonRequests: [(WindowToken, String, OperationPermit)] = []
     var reserveRequests: [(WindowToken, Rect, Rect)] = []
     var pendingFocus: [(@MainActor (Result<Void, Error>) -> Void)] = []
+    var pendingButton: [(@MainActor (Result<Void, Error>) -> Void)] = []
     var pendingReserve: [(@MainActor (Result<Rect, Error>) -> Void)] = []
     var pendingScan: [(@MainActor (Result<ApplicationScan, Error>) -> Void)] = []
     var deferFocus = false
@@ -102,8 +123,14 @@ final class FixtureWorkspace {
     func focus(_ token: WindowToken, permit: OperationPermit,
                completion: @escaping @MainActor (Result<Void, Error>) -> Void) {
         focusRequests.append(token)
+        focusPermits.append(permit)
         if deferFocus { pendingFocus.append(completion) }
         else { completion(.success(())) }
+    }
+    func pressWindowButton(_ token: WindowToken, attribute: String, permit: OperationPermit,
+                           completion: @escaping @MainActor (Result<Void, Error>) -> Void) {
+        buttonRequests.append((token, attribute, permit))
+        pendingButton.append(completion)
     }
     func reserve(_ token: WindowToken, expected: Rect, desired: Rect, permit: OperationPermit,
                  completion: @escaping @MainActor (Result<Rect, Error>) -> Void) {
@@ -175,10 +202,20 @@ __TRACKER_BINDINGS__
     func verticalHistory(_ token: WindowToken) -> MaximizeHistory? { verticalRestoreFrames[token] }
     func enqueueExtra(_ permit: OperationPermit) { extraPermits.append(permit) }
     func hasExtra(_ permit: OperationPermit) -> Bool { extraPermits.contains { $0 === permit } }
+    func observedFrontmostPID() -> Int32? { lastFrontmostPID }
     func tracked() -> [UInt32] { trackedWindowIDs() }
     func followFixture(_ windows: [UInt32: ServerWindow]) { follow(windows) }
     func interaction() { recordInteraction() }
     func transitionFixture() { transition() }
+    func activateFixture(_ token: WindowToken) { activate(token) }
+    func pressFixtureButton(_ token: WindowToken, attribute: String) {
+        pressWindowButton(token, attribute: attribute)
+    }
+    func observeFixtureWorkspace() { observeWorkspace() }
+    func removeFixtureObservers() {
+        for (center, token) in notificationTokens { center.removeObserver(token) }
+        notificationTokens.removeAll()
+    }
     func toggleFull(_ token: WindowToken) { toggleMaximize(token) }
     func toggleVertical(_ token: WindowToken) { toggleVerticalMaximize(token) }
     func reserveBar(_ token: WindowToken) { reserveOnBar(token) }
@@ -209,6 +246,7 @@ __CONTROLLER_METHODS__
                       frame: Rect = Rect(x: 100, y: 100, width: 400, height: 300))
         -> (FixtureController, AXAppWorker, WindowToken, HeaderPanel) {
         WindowServer.reset()
+        FixtureWorkspace.shared.notificationCenter = NotificationCenter()
         let controller = FixtureController()
         let descriptor = ApplicationDescriptor(instance: UUID(), pid: pid, name: "Fixture",
                                                bundleIdentifier: nil, launchDate: nil)
@@ -488,6 +526,124 @@ __CONTROLLER_METHODS__
         check(!panel.isVisible && controller.menus.target == nil && controller.drag.target == nil,
               "transition hides panel and cancels active menu and drag")
     }
+
+    @MainActor static func notificationDelivered() async {
+        await withCheckedContinuation { continuation in
+            OperationQueue.main.addOperation { continuation.resume() }
+        }
+    }
+
+    @MainActor static func pendingFocusContextCases() async {
+        let (newRequest, newWorker, first, _) = setup()
+        let (second, _) = addSecond(newRequest, worker: newWorker)
+        newWorker.deferFocus = true
+        newRequest.activateFixture(first)
+        check(newWorker.focusPermits.count == 1 && newWorker.focusPermits[0].isValid(),
+              "first activate starts with live pending focus")
+        newRequest.activateFixture(second)
+        check(newWorker.pendingFocus.count == 2 && newWorker.focusRequests == [first, second],
+              "activate queues both exact focus targets")
+        check(newWorker.focusPermits.count == 2 && !newWorker.focusPermits[0].isValid(),
+              "new activate revokes pending old focus before completion")
+        check(newWorker.focusPermits.last?.isValid() == true,
+              "new activate retains successor focus permit")
+        newWorker.pendingFocus.removeFirst()(.failure(TransomError.focusMismatch))
+        check(newWorker.focusPermits[1].isValid() && newRequest.statusMessages.isEmpty,
+              "old activation completion leaves successor permit and status unchanged")
+        newWorker.pendingFocus.removeFirst()(.success(()))
+        check(!newWorker.focusPermits[1].isValid(), "current activation completion closes its permit")
+
+        let (newCommand, commandWorker, commandToken, _) = setup()
+        let (commandSuccessor, _) = addSecond(newCommand, worker: commandWorker)
+        commandWorker.deferFocus = true
+        newCommand.activateFixture(commandToken)
+        let actual = WindowServer.windows[commandSuccessor.windowID]!.frame
+        let desired = Rect(x: actual.x + 20, y: actual.y, width: actual.width, height: actual.height)
+        newCommand.repositionFixture(commandSuccessor, worker: commandWorker,
+                                     actual: actual, desired: desired) { _ in }
+        check(!commandWorker.focusPermits[0].isValid() && newCommand.currentReservePermit()?.isValid() == true,
+              "new reposition replaces pending activation without cancelling its own permit")
+
+        let (noOpReserve, reserveWorker, reserveFirst, _) = setup()
+        let (reserveSecond, _) = addSecond(noOpReserve, worker: reserveWorker)
+        reserveWorker.deferFocus = true
+        noOpReserve.activateFixture(reserveFirst)
+        check(reserveWorker.focusPermits[0].isValid(), "reserve no-op starts with live pending activation")
+        noOpReserve.reserveBar(reserveSecond)
+        check(!reserveWorker.focusPermits[0].isValid() && reserveWorker.focusRequests == [reserveFirst] &&
+              reserveWorker.reserveRequests.isEmpty,
+              "reserveOnBar already-spaced return revokes pending activation without placement")
+
+        let fullFrame = Geometry.maximizedFrame(in: ScreenGeometry.screen)!
+        let (noOpFull, fullWorker, fullFirst, _) = setup()
+        let (fullSecond, _) = addSecond(noOpFull, worker: fullWorker, frame: fullFrame)
+        fullWorker.deferFocus = true
+        noOpFull.activateFixture(fullFirst)
+        check(fullWorker.focusPermits[0].isValid(), "maximize no-op starts with live pending activation")
+        noOpFull.toggleFull(fullSecond)
+        check(!fullWorker.focusPermits[0].isValid() && fullWorker.focusRequests == [fullFirst] &&
+              fullWorker.reserveRequests.isEmpty,
+              "toggleMaximize no-history return revokes pending activation without placement")
+
+        let verticalFrame = Rect(x: 200, y: fullFrame.y, width: 400, height: fullFrame.height)
+        let (noOpVertical, verticalWorker, verticalFirst, _) = setup()
+        let (verticalSecond, _) = addSecond(noOpVertical, worker: verticalWorker, frame: verticalFrame)
+        verticalWorker.deferFocus = true
+        noOpVertical.activateFixture(verticalFirst)
+        check(verticalWorker.focusPermits[0].isValid(), "vertical maximize no-op starts with live pending activation")
+        noOpVertical.toggleVertical(verticalSecond)
+        check(!verticalWorker.focusPermits[0].isValid() && verticalWorker.focusRequests == [verticalFirst] &&
+              verticalWorker.reserveRequests.isEmpty,
+              "toggleVerticalMaximize no-history return revokes pending activation without placement")
+
+        let (newButton, buttonWorker, buttonToken, _) = setup()
+        buttonWorker.deferFocus = true
+        newButton.activateFixture(buttonToken)
+        newButton.pressFixtureButton(buttonToken, attribute: "AXCloseButton")
+        check(!buttonWorker.focusPermits[0].isValid() && buttonWorker.buttonRequests[0].2.isValid(),
+              "new close replaces pending activation without cancelling close permit")
+
+        let (sameApp, sameWorker, sameToken, _) = setup()
+        sameWorker.deferFocus = true
+        sameApp.observeFixtureWorkspace()
+        sameApp.activateFixture(sameToken)
+        FixtureWorkspace.shared.postActivation(pid: sameToken.pid)
+        await notificationDelivered()
+        check(sameApp.observedFrontmostPID() == sameToken.pid,
+              "target activation reaches production notification handler")
+        check(sameWorker.pendingFocus.count == 1 && sameWorker.focusPermits[0].isValid(),
+              "target activation notification retains pending focus")
+        sameApp.removeFixtureObservers()
+
+        let (otherApp, otherWorker, otherToken, _) = setup()
+        otherWorker.deferFocus = true
+        otherApp.observeFixtureWorkspace()
+        otherApp.pressFixtureButton(otherToken, attribute: "AXCloseButton")
+        otherApp.pressFixtureButton(otherToken, attribute: "AXMinimizeButton")
+        otherApp.activateFixture(otherToken)
+        check(otherWorker.focusPermits[0].isValid(), "focus remains pending before other app notification")
+        FixtureWorkspace.shared.postActivation(pid: otherToken.pid + 1)
+        await notificationDelivered()
+        check(otherApp.observedFrontmostPID() == otherToken.pid + 1,
+              "other app activation reaches production notification handler")
+        check(otherWorker.pendingFocus.count == 1 && !otherWorker.focusPermits[0].isValid(),
+              "other app activation revokes pending focus before completion")
+        check(otherWorker.buttonRequests.map { $0.1 } == ["AXCloseButton", "AXMinimizeButton"] &&
+              otherWorker.buttonRequests.allSatisfy { $0.2.isValid() },
+              "other app activation retains explicit close and minimize permits")
+        otherApp.removeFixtureObservers()
+
+        let (space, spaceWorker, spaceToken, _) = setup()
+        spaceWorker.deferFocus = true
+        space.pressFixtureButton(spaceToken, attribute: "AXCloseButton")
+        space.activateFixture(spaceToken)
+        check(spaceWorker.focusPermits[0].isValid(), "focus remains pending before space transition")
+        space.transitionFixture()
+        check(spaceWorker.pendingFocus.count == 1 && !spaceWorker.focusPermits[0].isValid(),
+              "space transition revokes pending focus before completion")
+        check(spaceWorker.buttonRequests.count == 1 && spaceWorker.buttonRequests[0].2.isValid(),
+              "space transition retains explicit close permit")
+    }
 }
 
 @main struct ControllerTests {
@@ -501,6 +657,7 @@ __CONTROLLER_METHODS__
         ControllerRegression.placementCases()
         ControllerRegression.completionCases()
         ControllerRegression.scanAndTransitionCases()
+        await ControllerRegression.pendingFocusContextCases()
         print("RESULT controller passed=\(ControllerRegression.count - ControllerRegression.failures.count) total=\(ControllerRegression.count)")
         if !ControllerRegression.failures.isEmpty { exit(1) }
     }
