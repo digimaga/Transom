@@ -252,12 +252,18 @@ extension Rect {
 
 @main @MainActor struct MenuRegressionMain {
     static func main() {
-        testSelectionExecutesAfterPopupDismissal()
-        testDismissalAndContextChangesDiscard()
-        testOldFocusAndPreparationCannotCorruptSuccessor()
-        testPopupStartsNewRequestWithoutClearingIt()
-        testOldExecuteCompletionDoesNotCancelSuccessor()
-        testMenuSafetyAndNestedCommand()
-        print("RESULT menu passed=6 total=6")
+        var passed = 0
+        func run(_ name: String, _ test: () -> Void) {
+            test()
+            passed += 1
+            print("CASE menu \(name)")
+        }
+        run("testSelectionExecutesAfterPopupDismissal", testSelectionExecutesAfterPopupDismissal)
+        run("testDismissalAndContextChangesDiscard", testDismissalAndContextChangesDiscard)
+        run("testOldFocusAndPreparationCannotCorruptSuccessor", testOldFocusAndPreparationCannotCorruptSuccessor)
+        run("testPopupStartsNewRequestWithoutClearingIt", testPopupStartsNewRequestWithoutClearingIt)
+        run("testOldExecuteCompletionDoesNotCancelSuccessor", testOldExecuteCompletionDoesNotCancelSuccessor)
+        run("testMenuSafetyAndNestedCommand", testMenuSafetyAndNestedCommand)
+        print("RESULT menu passed=\(passed) total=\(passed)")
     }
 }

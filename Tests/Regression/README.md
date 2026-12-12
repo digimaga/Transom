@@ -12,7 +12,7 @@ python3 scripts/run-regression-tests.py --suite gesture
 python3 scripts/run-regression-tests.py --suite shell
 ```
 
-既定では毎回 `.build/regression-<random>/` に生成ソース・コンパイルログ・結果・本番ソースのSHA-256を保存する。`--output-dir <新しいディレクトリ>` で保存先を指定できる。生成物はcommitしない。失敗は非zero exit、未取得の完了結果や0件実行は成功にしない。AX/Controllerの数値はassertion数、Menuは関数単位6ケース、Gesture/Shellは各2条件であり、Swift Testingの件数に加算しない。
+既定では毎回 `.build/regression-<random>/` に生成ソース・コンパイルログ・結果・本番ソースのSHA-256を保存する。`--output-dir <新しいディレクトリ>` で存在しない保存先を指定できる。既存のパスは書き込み前に拒否する。生成物はcommitしない。失敗は非zero exit、未取得の完了結果や0件実行は成功にしない。AX/Controllerの数値はassertion数、Menuは関数単位6ケース、Gesture/Shellは各2条件であり、Swift Testingの件数に加算しない。
 
 ## この方式を選ぶ理由
 

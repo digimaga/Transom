@@ -39,7 +39,8 @@ import TransomCore
                 exit(1)
             }
             passed += 1
+            print("CASE gesture \(titleSurface)")
         }
-        print("RESULT gesture passed=\(passed) total=2")
+        print("RESULT gesture passed=\(passed) total=\(passed)")
     }
 }

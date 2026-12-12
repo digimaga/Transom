@@ -4,6 +4,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 for script in scripts/*.sh; do bash -n "$script"; done
 python3 scripts/check-source.py
+python3 scripts/test-verification.py
 if [[ "$(uname -s)" == "Darwin" ]]; then
   xcrun swift build --product Transom
   xcrun swift build --product TransomLab

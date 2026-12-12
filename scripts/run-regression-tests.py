@@ -43,17 +43,17 @@ def isolated_ax_source(source):
 
 
 def run(command, directory, log, environment=None):
-    with log.open("w") as output:
+    with log.open("w", encoding="utf-8") as output:
         result = subprocess.run(command, cwd=directory, env=environment,
                                 stdout=output, stderr=subprocess.STDOUT, timeout=180)
     if result.returncode:
-        print(log.read_text(), file=sys.stderr)
+        print(log.read_text(encoding="utf-8"), file=sys.stderr)
         raise RuntimeError(f"exit {result.returncode}: {' '.join(map(str, command))}; {log}")
-    return log.read_text()
+    return log.read_text(encoding="utf-8")
 
 
 def executable(path, content):
-    path.write_text(content)
+    path.write_text(content, encoding="utf-8")
     path.chmod(0o755)
 
 
@@ -64,7 +64,7 @@ def shell_regression(output):
         fixture = folder / "repository with spaces"
         fixture.mkdir(parents=True)
         (fixture / "scripts").mkdir()
-        for name in ["verify.sh", "check-source.py"]:
+        for name in ["verify.sh", "check-source.py", "test-verification.py", "run-regression-tests.py"]:
             shutil.copy2(ROOT / "scripts" / name, fixture / "scripts" / name)
         for name in ["Package.swift", "README.md", "README.ja.md", "AGENTS.md", "LICENSE", "docs", "Resources", "Sources"]:
             (fixture / name).symlink_to(ROOT / name, target_is_directory=(ROOT / name).is_dir())
@@ -72,7 +72,7 @@ def shell_regression(output):
         shims.mkdir()
         swift = folder / "toolchain/bin/swift"
         swift.parent.mkdir(parents=True)
-        swift.write_text("fixture\n")
+        swift.write_text("fixture\n", encoding="utf-8")
         plugins = swift.parent.parent / "lib/swift/host/plugins/testing"
         if plugins_present:
             plugins.mkdir(parents=True)
@@ -84,7 +84,7 @@ def shell_regression(output):
         executable(shims / "uname", '#!/bin/bash\nprintf "%s\\n" Darwin\n')
         executable(shims / "xcrun", f'''#!{sys.executable}
 import json, os, sys
-with open(os.environ["TRANSOM_TEST_COMMANDS"], "a") as output:
+with open(os.environ["TRANSOM_TEST_COMMANDS"], "a", encoding="utf-8") as output:
     output.write(json.dumps(sys.argv[1:]) + "\\n")
 if sys.argv[1:] == ["--find", "swift"]:
     print(os.environ["TRANSOM_TEST_SWIFT"])
@@ -94,13 +94,13 @@ elif sys.argv[1:3] not in (["swift", "build"], ["swift", "test"]):
         executable(shims / "python3", f'''#!{sys.executable}
 import json, os, sys
 if sys.argv[1:] == ["scripts/run-regression-tests.py"]:
-    with open(os.environ["TRANSOM_TEST_COMMANDS"], "a") as output:
+    with open(os.environ["TRANSOM_TEST_COMMANDS"], "a", encoding="utf-8") as output:
         output.write(json.dumps(["regression-runner"]) + "\\n")
 else:
     os.execv(os.environ["TRANSOM_TEST_PYTHON"], [os.environ["TRANSOM_TEST_PYTHON"], *sys.argv[1:]])
 ''')
         run(["/bin/bash", "scripts/verify.sh"], fixture, folder / "verify.log", environment)
-        actual = [json.loads(line) for line in command_log.read_text().splitlines()]
+        actual = [json.loads(line) for line in command_log.read_text(encoding="utf-8").splitlines()]
         test_command = ["swift", "test"]
         if plugins_present:
             test_command += ["-Xswiftc", "-plugin-path", "-Xswiftc", str(plugins)]
@@ -110,8 +110,24 @@ else:
         if actual != expected:
             raise AssertionError(f"verify.sh commands differ: {actual!r} != {expected!r}")
         records.append({"plugins_present": plugins_present, "commands": actual})
-    (output / "shell-results.json").write_text(json.dumps(records, indent=2) + "\n")
-    print("RESULT shell passed=2 total=2", flush=True)
+    (output / "shell-results.json").write_text(json.dumps(records, indent=2) + "\n", encoding="utf-8")
+    result = "".join(f"CASE shell {record['plugins_present']}\n" for record in records)
+    result += f"RESULT shell passed={len(records)} total={len(records)}\n"
+    check_result("shell", result)
+    print(result, end="", flush=True)
+
+
+EXPECTED_CASES = {"menu": 6, "gesture": 2, "shell": 2}
+
+
+def check_result(suite, result):
+    summaries = re.findall(r"^RESULT " + suite + r" passed=(\d+) total=(\d+)$", result, re.M)
+    if len(summaries) != 1 or int(summaries[0][0]) == 0 or summaries[0][0] != summaries[0][1]:
+        raise AssertionError(f"Missing or failing result for {suite}: {result}")
+    if suite in EXPECTED_CASES:
+        cases = re.findall(r"^CASE " + suite + r" (\S+)$", result, re.M)
+        if len(cases) != EXPECTED_CASES[suite] or len(set(cases)) != len(cases) or int(summaries[0][0]) != len(cases):
+            raise AssertionError(f"Unexpected cases for {suite}: {cases}")
 
 
 def controller_source(read):
@@ -124,8 +140,13 @@ def controller_source(read):
                "toggleVerticalMaximize(", "reserveOnBar(", "reposition(", "focusedCandidate()",
                "scan(pid:", "trackedWindowIDs()", "recordInteraction()", "transition()",
                "observeMouseInteraction()", "suspend()"]
-    bodies = [declaration(controller, "private func " + marker) for marker in methods]
-    bodies.append(declaration(controller, "@objc private func reserveFocused()"))
+    def controller_declaration(marker):
+        try:
+            return declaration(controller, marker)
+        except ValueError as error:
+            raise ValueError(f"Sources/TransomApp/App/AppController.swift: {error}") from error
+    bodies = [controller_declaration("private func " + marker) for marker in methods]
+    bodies.append(controller_declaration("@objc private func reserveFocused()"))
     bodies = [re.sub(r"\bNSEvent\b", "FixtureEvent", body) for body in bodies]
     storage_names = ["workers", "panels", "metadata", "enabled", "trusted", "running", "sleeping",
                      "inactiveSession", "notificationTokens", "lastApplicationsRefresh", "quarantineUntil",
@@ -136,21 +157,21 @@ def controller_source(read):
     for name in storage_names:
         matches = re.findall(r"^    private var " + re.escape(name) + r"\b[^\n]*", controller, re.M)
         if len(matches) != 1:
-            raise ValueError(f"Production storage not found exactly once: {name}")
+            raise ValueError(f"Sources/TransomApp/App/AppController.swift: Production storage not found exactly once: {name}")
         fields.append(matches[0])
     bindings = []
     for marker in ["tracker.onFrames =", "tracker.windowIDs =", "drag.onMoved ="]:
         matches = [line.strip() for line in controller.splitlines() if marker in line]
         if len(matches) != 1:
-            raise ValueError(f"Production binding not found exactly once: {marker}")
+            raise ValueError(f"Sources/TransomApp/App/AppController.swift: Production binding not found exactly once: {marker}")
         bindings.append(matches[0])
-    template = (ROOT / "Tests/Regression/ControllerTests.swift.in").read_text()
+    template = (ROOT / "Tests/Regression/ControllerTests.swift.in").read_text(encoding="utf-8")
     assembled = template.replace("__CONTROLLER_STORAGE__", "\n".join(fields))
     assembled = assembled.replace("__CONTROLLER_METHODS__", "\n\n".join(bodies))
     assembled = assembled.replace("__TRACKER_BINDINGS__", "\n".join(bindings))
     assembled = assembled.replace("NSRunningApplication", "FixtureApplication").replace("NSWorkspace", "FixtureWorkspace")
     shared = [runtime[:runtime.index("struct ScreenGeometry {")], declaration(server, "struct ServerWindow {"),
-              declaration(server, "struct ServerSnapshot {"), "@MainActor\n" + declaration(controller, "private final class WorkerState")]
+              declaration(server, "struct ServerSnapshot {"), "@MainActor\n" + controller_declaration("private final class WorkerState")]
     return "import AppKit\nimport TransomCore\n" + "\n".join(shared) + "\n" + assembled
 
 
@@ -161,15 +182,21 @@ def main():
     arguments = parser.parse_args()
     if sys.platform != "darwin":
         parser.error("App regression fixtures require macOS; portable tests use swift test")
-    (ROOT / ".build").mkdir(exist_ok=True)
-    output = arguments.output_dir.resolve() if arguments.output_dir else Path(tempfile.mkdtemp(prefix="regression-", dir=ROOT / ".build"))
-    output.mkdir(parents=True, exist_ok=True)
+    if arguments.output_dir:
+        output = arguments.output_dir.absolute()
+        try:
+            output.mkdir(parents=True, exist_ok=False)
+        except FileExistsError:
+            parser.error(f"output directory already exists: {output}")
+    else:
+        (ROOT / ".build").mkdir(exist_ok=True)
+        output = Path(tempfile.mkdtemp(prefix="regression-", dir=ROOT / ".build"))
     sources = {}
 
     def read(relative):
-        source = (ROOT / relative).read_text()
+        source = (ROOT / relative).read_text(encoding="utf-8")
         sources[relative] = hashlib.sha256(source.encode()).hexdigest()
-        (output / "source-hashes.json").write_text(json.dumps(sources, sort_keys=True, indent=2) + "\n")
+        (output / "source-hashes.json").write_text(json.dumps(sources, sort_keys=True, indent=2) + "\n", encoding="utf-8")
         return source
 
     print(f"Regression evidence: {output}", flush=True)
@@ -192,14 +219,14 @@ def main():
                 source = read("Sources/TransomApp/" + relative)
                 source = isolated_ax_source(source)
                 path = output / Path(relative).name
-                path.write_text(source)
+                path.write_text(source, encoding="utf-8")
                 files.append(path)
             files += [ROOT / "Tests/Regression/AccessibilityFixture.swift", ROOT / "Tests/Regression/AccessibilityTests.swift"]
         elif suite == "controller":
             path = output / "Controller.swift"
-            path.write_text(controller_source(read))
+            path.write_text(controller_source(read), encoding="utf-8")
             tracker = output / "FrameTracker.swift"
-            tracker.write_text(read("Sources/TransomApp/WindowServer/FrameTracker.swift"))
+            tracker.write_text(read("Sources/TransomApp/WindowServer/FrameTracker.swift"), encoding="utf-8")
             files = [path, tracker]
         elif suite == "gesture":
             path = output / "HeaderView.swift"
@@ -207,27 +234,25 @@ def main():
             source, replacements = re.subn(r"\bNSEvent\.mouseLocation\b", "FixturePointer.location", source)
             if replacements != 2:
                 raise ValueError("Expected both HeaderView and DragSurface pointer inputs")
-            path.write_text(source)
+            path.write_text(source, encoding="utf-8")
             runtime = output / "RuntimeModels.swift"
-            runtime.write_text(read("Sources/TransomApp/App/RuntimeModels.swift"))
+            runtime.write_text(read("Sources/TransomApp/App/RuntimeModels.swift"), encoding="utf-8")
             files = [path, runtime, ROOT / "Tests/Regression/GestureTests.swift"]
         else:
             path = output / "Menu.swift"
             source = read("Sources/TransomApp/Menu/MenuCoordinator.swift")
             for name in ["NSMenuItem", "NSMenu", "NSRunningApplication", "NSWorkspace"]:
                 source = re.sub(r"\b" + name + r"\b", "Fixture" + name.removeprefix("NS"), source)
-            path.write_text(source + "\n" + (ROOT / "Tests/Regression/MenuTests.swift").read_text())
+            path.write_text(source + "\n" + (ROOT / "Tests/Regression/MenuTests.swift").read_text(encoding="utf-8"), encoding="utf-8")
             files = [path]
         binary = output / suite
         run(["xcrun", "swiftc", "-swift-version", "5", "-parse-as-library", "-I", str(output), "-L", str(output),
              "-lTransomCore", "-Xlinker", "-rpath", "-Xlinker", str(output),
              *map(str, files), "-o", str(binary)], ROOT, output / (suite + "-build.log"))
         result = run([str(binary)], ROOT, output / (suite + "-results.log"))
-        summary = re.search(r"RESULT " + suite + r" passed=(\d+) total=(\d+)", result)
-        if not summary or int(summary[1]) == 0 or summary[1] != summary[2]:
-            raise AssertionError(f"Missing or failing result for {suite}: {result}")
+        check_result(suite, result)
         print(result, end="", flush=True)
-    (output / "source-hashes.json").write_text(json.dumps(sources, sort_keys=True, indent=2) + "\n")
+    (output / "source-hashes.json").write_text(json.dumps(sources, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     print("Regression fixtures passed; live AX and GUI acceptance are separate.", flush=True)
 
 
