@@ -52,11 +52,11 @@ private final class ActionButton: NSButton {
     }
 }
 
+private let topEdgeBand: CGFloat = 5
+
 /// The empty stretch after the menus: the handle for dragging the window. It shows no text on purpose;
 /// the window's own title bar and the app's tabs already name the document, and the app name sits at the
 /// left of the bar. The tool tip still carries "app — title" for anyone who hovers.
-private let topEdgeBand: CGFloat = 5
-
 private final class DragSurface: NSView {
     var began: ((NSPoint) -> Void)?
     var moved: (() -> Void)?
