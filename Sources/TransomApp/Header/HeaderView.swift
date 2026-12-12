@@ -55,6 +55,8 @@ private final class ActionButton: NSButton {
 /// The empty stretch after the menus: the handle for dragging the window. It shows no text on purpose;
 /// the window's own title bar and the app's tabs already name the document, and the app name sits at the
 /// left of the bar. The tool tip still carries "app — title" for anyone who hovers.
+private let topEdgeBand: CGFloat = 5
+
 private final class DragSurface: NSView {
     var began: ((NSPoint) -> Void)?
     var moved: (() -> Void)?
@@ -63,8 +65,6 @@ private final class DragSurface: NSView {
     var doubleClicked: (() -> Void)?
     /// Double click in the top edge band (like the Windows top border): vertical maximize instead.
     var topEdgeDoubleClicked: (() -> Void)?
-    /// Height of the top band that counts as the window's "top border" for double-clicks.
-    var topEdgeBand = CGFloat(5)
     private var gesture = TitleBarGesture()
     private var mouseDownPoint = NSPoint.zero
     private var mouseDownScreenPoint = NSPoint.zero
@@ -240,7 +240,7 @@ final class HeaderView: NSView {
         mouseDownPoint = event.locationInWindow
         mouseDownScreenPoint = NSEvent.mouseLocation
         // Flipped view: a small y is the top edge band, treated like the Windows top border.
-        pendingTopEdgeDoubleClick = convert(event.locationInWindow, from: nil).y <= 5
+        pendingTopEdgeDoubleClick = convert(event.locationInWindow, from: nil).y <= topEdgeBand
         dispatch(gesture.mouseDown(clickCount: event.clickCount))
     }
     override func mouseDragged(with event: NSEvent) {
@@ -307,8 +307,8 @@ final class HeaderView: NSView {
     private func refreshTextTint() {
         let tinted = focused && fillWhenFocused
         let text: NSColor
-        if tinted { text = readableTextColor(on: resolvedAccent) }
-        else if let baseColor { text = readableTextColor(on: baseColor) }
+        if tinted { text = Self.readableTextColor(on: resolvedAccent) }
+        else if let baseColor { text = Self.readableTextColor(on: baseColor) }
         else { text = .labelColor }
         for button in [appButton, overflowButton] + menuButtons {
             button.attributedTitle = NSAttributedString(string: button.title, attributes:
@@ -316,10 +316,14 @@ final class HeaderView: NSView {
         }
         for button in [minimizeButton, maximizeButton, closeButton] { button.normalTint = (tinted || baseColor != nil) ? text : nil }
     }
-    private func readableTextColor(on background: NSColor) -> NSColor {
+    static func readableTextColor(on background: NSColor) -> NSColor {
         guard let color = background.usingColorSpace(.sRGB) else { return .labelColor }
-        let lum = 0.299 * color.redComponent + 0.587 * color.greenComponent + 0.114 * color.blueComponent
-        return lum > 0.55 ? .black : .white
+        func linear(_ value: CGFloat) -> CGFloat {
+            value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+        }
+        let luminance = 0.2126 * linear(color.redComponent) + 0.7152 * linear(color.greenComponent)
+            + 0.0722 * linear(color.blueComponent)
+        return (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05) ? .black : .white
     }
     private func anchor(_ frame: NSRect) -> NSPoint { NSPoint(x: frame.minX, y: frame.maxY) }
     override func layout() {

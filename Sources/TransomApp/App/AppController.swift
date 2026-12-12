@@ -768,7 +768,7 @@ final class AppController: NSObject, NSMenuDelegate {
         for width in 0...5 {
             let i = NSMenuItem(title: width == 0
                 ? NSLocalizedString("なし", comment: "Menu item: no top line on the active bar")
-                : "\(width)px", action: #selector(setLineWidth(_:)), keyEquivalent: "")
+                : "\(width)pt", action: #selector(setLineWidth(_:)), keyEquivalent: "")
             i.target = self; i.tag = width; thicknessMenu.addItem(i); lineWidthItems.append(i)
         }
         thickness.submenu = thicknessMenu
@@ -793,8 +793,8 @@ final class AppController: NSObject, NSMenuDelegate {
         heightMenu.autoenablesItems = false
         for value in [24, 28, 30, 34, 38] {
             let i = NSMenuItem(title: value == 30
-                ? NSLocalizedString("30px（標準）", comment: "Menu item: default bar height")
-                : "\(value)px", action: #selector(setBarHeight(_:)), keyEquivalent: "")
+                ? NSLocalizedString("30pt（標準）", comment: "Menu item: default bar height")
+                : "\(value)pt", action: #selector(setBarHeight(_:)), keyEquivalent: "")
             i.target = self; i.tag = value; heightMenu.addItem(i); barHeightItems.append(i)
         }
         height.submenu = heightMenu
@@ -809,6 +809,35 @@ final class AppController: NSObject, NSMenuDelegate {
         menu.delegate = self
         statusItem.menu = menu
         updateAppearanceMenu()
+    }
+    enum LoginAction { case register, unregister, approval, unavailable }
+    static func loginAction(_ status: SMAppService.Status) -> LoginAction {
+        switch status {
+        case .enabled: return .unregister
+        case .requiresApproval: return .approval
+        case .notRegistered, .notFound: return .register
+        @unknown default: return .unavailable
+        }
+    }
+    static func acceptedColorData(_ result: Result<Data, Error>) -> Data? {
+        guard case .success(let data) = result else { return nil }
+        return data
+    }
+    private func archiveColor(_ color: NSColor) -> Data? {
+        let result = Result { try NSKeyedArchiver.archivedData(withRootObject: color, requiringSecureCoding: true) }
+        guard let data = Self.acceptedColorData(result) else {
+            status(NSLocalizedString("色を保存できませんでした。", comment: "Status: color could not be saved"))
+            return nil
+        }
+        return data
+    }
+    private func updateLoginItem(_ status: SMAppService.Status) {
+        let action = Self.loginAction(status)
+        loginItem.state = action == .unregister ? .on : .off
+        loginItem.title = action == .approval
+            ? NSLocalizedString("ログイン時に起動（承認待ち）", comment: "Menu item: login item awaiting approval")
+            : NSLocalizedString("ログイン時に起動", comment: "Menu item: launch Transom automatically at login")
+        loginItem.isEnabled = action != .unavailable
     }
     @objc private func useSystemAccent() {
         accentColor = nil
@@ -827,10 +856,9 @@ final class AppController: NSObject, NSMenuDelegate {
         panel.makeKey()
     }
     @objc private func accentColorChanged(_ sender: NSColorPanel) {
+        guard let data = archiveColor(sender.color) else { return }
+        UserDefaults.standard.set(data, forKey: "activeBarColor")
         accentColor = sender.color
-        if let data = try? NSKeyedArchiver.archivedData(withRootObject: sender.color, requiringSecureCoding: true) {
-            UserDefaults.standard.set(data, forKey: "activeBarColor")
-        }
         applyAppearance()
     }
     @objc private func useLineStyle() { setBarFill(false) }
@@ -871,10 +899,9 @@ final class AppController: NSObject, NSMenuDelegate {
         panel.makeKey()
     }
     @objc private func baseColorChanged(_ sender: NSColorPanel) {
+        guard let data = archiveColor(sender.color) else { return }
+        UserDefaults.standard.set(data, forKey: "barBaseColor")
         baseColor = sender.color
-        if let data = try? NSKeyedArchiver.archivedData(withRootObject: sender.color, requiringSecureCoding: true) {
-            UserDefaults.standard.set(data, forKey: "barBaseColor")
-        }
         applyAppearance()
     }
     private func applyAppearance() {
@@ -908,7 +935,7 @@ final class AppController: NSObject, NSMenuDelegate {
         }
     }
     private func status(_ message: String) {
-        if lastMessage != message { logger.info("\(message, privacy: .public)") }
+        if lastMessage != message { logger.info("\(message, privacy: .private)") }
         lastMessage = message
         updateStatusLine()
     }
@@ -987,21 +1014,23 @@ final class AppController: NSObject, NSMenuDelegate {
     @objc private func excludeFocusedApplication() {
         guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != ownPID,
               let bundle = app.bundleIdentifier else { return }
-        addExclusion(bundle, pid: app.processIdentifier)
+        addExclusion(bundle)
         status(NSLocalizedString("最前面のアプリを除外しました。", comment: "Status: excluded the frontmost app"))
     }
     /// The context-menu exclusion: same effect as "exclude frontmost app" but for the app owning the
     /// bar the menu was opened on.
     private func exclude(_ token: WindowToken) {
-        guard token.pid != ownPID, let bundle = workers[token.pid]?.worker.descriptor.bundleIdentifier else { return }
-        addExclusion(bundle, pid: token.pid)
+        guard token.pid != ownPID, let worker = worker(for: token),
+              let bundle = worker.descriptor.bundleIdentifier else { return }
+        addExclusion(bundle)
         status(NSLocalizedString("このアプリを除外しました。", comment: "Status: excluded the app of the clicked bar"))
     }
-    private func addExclusion(_ bundle: String, pid: Int32) {
+    private func addExclusion(_ bundle: String) {
         var values = excluded
         values.insert(bundle)
         UserDefaults.standard.set(Array(values).sorted(), forKey: "excludedBundleIDs")
-        retire(pid)
+        let matchingPIDs = workers.compactMap { $0.value.worker.descriptor.bundleIdentifier == bundle ? $0.key : nil }
+        for matchingPID in matchingPIDs { retire(matchingPID) }
     }
     /// Removes one entry of the "excluded apps" submenu; the bundle id rides in representedObject.
     @objc private func removeExclusion(_ sender: NSMenuItem) {
@@ -1020,26 +1049,31 @@ final class AppController: NSObject, NSMenuDelegate {
     @objc private func toggleLoginItem() {
         let service = SMAppService.mainApp
         do {
-            if service.status == .enabled {
+            switch Self.loginAction(service.status) {
+            case .unregister:
                 try service.unregister()
                 status(NSLocalizedString("ログイン時の起動を解除しました。", comment: "Status: launch at login disabled"))
-            } else {
+            case .register:
                 try service.register()
-                // macOS can accept the registration but still require approval in System Settings.
                 status(service.status == .enabled
                     ? NSLocalizedString("ログイン時に起動するよう登録しました。", comment: "Status: launch at login enabled")
                     : NSLocalizedString("システム設定の「ログイン項目」でTransomを許可してください。", comment: "Status: launch at login needs approval in System Settings"))
+            case .approval:
+                status(NSLocalizedString("システム設定の「ログイン項目」でTransomを許可してください。", comment: "Status: launch at login needs approval in System Settings"))
+                SMAppService.openSystemSettingsLoginItems()
+            case .unavailable:
+                break
             }
         } catch {
             status(NSLocalizedString("ログイン時の起動の設定に失敗しました。", comment: "Status: failed to change the launch at login setting"))
         }
-        loginItem.state = service.status == .enabled ? .on : .off
+        updateLoginItem(service.status)
     }
     /// Refreshes the dynamic parts of the status menu: the login-item checkbox and, when the
     /// "excluded apps" submenu opens, its per-app entries (one item removes one exclusion).
     func menuNeedsUpdate(_ menu: NSMenu) {
         if menu === statusItem.menu {
-            loginItem?.state = SMAppService.mainApp.status == .enabled ? .on : .off
+            updateLoginItem(SMAppService.mainApp.status)
             return
         }
         guard menu === exclusionMenu else { return }

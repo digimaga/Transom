@@ -36,7 +36,7 @@
 "バーの色" = "Bar Color";
 "システム標準に合わせる" = "Use System Default";
 "バーの高さ" = "Bar Height";
-"30px（標準）" = "30px (Default)";
+"30pt（標準）" = "30pt (Default)";
 "除外中のアプリ" = "Excluded Apps";
 "除外中のアプリはありません" = "No Excluded Apps";
 "このアプリを除外しました。" = "Excluded the app.";
@@ -97,3 +97,6 @@
 /* Placement operation failures */
 "ウィンドウの位置や大きさが一部だけ変更された可能性があります。実際の位置と大きさを確認してください。" = "The window position or size may have been partially changed. Check its actual position and size.";
 "ウィンドウの位置や大きさの変更結果を確認できません。実際の位置と大きさを確認してください。" = "The result of changing the window position or size is unknown. Check its actual position and size.";
+/* WU-C */
+"色を保存できませんでした。" = "Could not save the color.";
+"ログイン時に起動（承認待ち）" = "Launch at Login (Approval Required)";
