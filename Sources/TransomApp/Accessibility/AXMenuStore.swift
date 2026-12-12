@@ -212,7 +212,18 @@ private final class AXMenuReader {
                         ? NSLocalizedString("非対応のメニュー部品", comment: "Menu notice: unsupported menu part") : title))
                     continue
                 }
-                let isLeaf = isExecutableLeaf(children: fields[kAXChildrenAttribute], popup: fields["AXHasPopup"])
+                let children = AX.batchValue(fields[kAXChildrenAttribute])
+                let popup = AX.batchValue(fields["AXHasPopup"])
+                let isLeaf: Bool
+                switch (children, popup) {
+                case (.failure, _), (_, .failure): isLeaf = false
+                default:
+                    func value(_ field: AX.BatchValue) -> AnyObject? {
+                        if case .value(let raw) = field { return raw }
+                        return nil
+                    }
+                    isLeaf = isExecutableLeaf(children: value(children), popup: value(popup))
+                }
                 let nested = readChildren(of: element, path: childPath, depth: depth + 1)
                 if truncated && nested.isEmpty { break }
                 if title.isEmpty && !enabled && nested.isEmpty {

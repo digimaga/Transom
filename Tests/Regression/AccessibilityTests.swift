@@ -698,6 +698,19 @@ private enum AXRegression {
         }
     }
 
+    @MainActor static func menuBatchMissingCase() async {
+        let c = context()
+        let (_, _, item) = menuTree(c)
+        item.batchOverrides[kAXChildrenAttribute] = NSNull()
+        guard case .success(let menu) = await prepared(c, permit: OperationPermit()),
+              let command = menu.entries.first?.commandID else {
+            check(false, "unsupported popup and absent children register command"); return
+        }
+        check(true, "unsupported popup and absent children register command")
+        let result = await executed(c, sessionID: menu.sessionID, commandID: command)
+        check(succeeded(result) && item.actionCount == 1, "missing attributes execute exactly once")
+    }
+
     @MainActor static func menuBatchFailureCase() async {
         let context = context()
         let (_, heading, failedItem) = menuTree(context)
@@ -871,6 +884,7 @@ private enum AXRegression {
         await AXRegression.sheetAndHeadingCases()
         await AXRegression.menuCases()
         await AXRegression.menuLeafSafetyCases()
+        await AXRegression.menuBatchMissingCase()
         await AXRegression.menuBatchFailureCase()
         await AXRegression.menuBoundaryCases()
         await AXRegression.menuDestinationCase()

@@ -28,6 +28,7 @@ final class AXFixtureNode {
     var settable: Set<String> = []
     var failedAttributes: Set<String> = []
     var failBatch = false
+    var batchOverrides: [String: AnyObject] = [:]
     var failingValues: Set<String> = []
     var actionCount = 0
 
@@ -125,6 +126,18 @@ enum AXFixture {
 }
 
 enum AX {
+    enum BatchValue {
+        case value(AnyObject), missing, failure
+    }
+    static func batchValue(_ raw: AnyObject?) -> BatchValue {
+        guard let raw, CFGetTypeID(raw) != CFNullGetTypeID() else { return .missing }
+        guard CFGetTypeID(raw) == AXValueGetTypeID() else { return .value(raw) }
+        let value = unsafeBitCast(raw, to: AXValue.self)
+        guard AXValueGetType(value) == .axError else { return .value(raw) }
+        var error = AXError.success
+        guard AXValueGetValue(value, .axError, &error) else { return .failure }
+        return error == .attributeUnsupported || error == .noValue ? .missing : .failure
+    }
     static func configure(_ element: AXUIElement) {}
     static func windowID(_ element: AXUIElement) throws -> UInt32 {
         AXFixture.read("windowID")
@@ -160,12 +173,16 @@ enum AX {
         AXFixture.read("batch")
         let target = AXFixture.node(element)
         if target.failBatch { throw TransomError.ax(AXError.cannotComplete.rawValue) }
-        var fields = target.fields.filter { attributes.contains($0.key) }
-        if attributes.contains(kAXChildrenAttribute) {
-            fields[kAXChildrenAttribute] = target.children as NSArray
+        func errorValue(_ error: AXError) -> AnyObject {
+            var error = error
+            return AXValueCreate(.axError, &error)!
         }
-        for name in target.failingValues where attributes.contains(name) {
-            fields[name] = NSNull()
+        var fields: [String: AnyObject] = [:]
+        for name in attributes {
+            if let override = target.batchOverrides[name] { fields[name] = override }
+            else if target.failingValues.contains(name) { fields[name] = errorValue(.cannotComplete) }
+            else if name == kAXChildrenAttribute { fields[name] = target.children as NSArray }
+            else { fields[name] = target.fields[name] ?? errorValue(.attributeUnsupported) }
         }
         return fields
     }
