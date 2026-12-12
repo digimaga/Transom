@@ -139,7 +139,7 @@ def controller_source(read):
                "pressWindowButton(", "shouldReportSupersededPlacement(", "statusReservedPlacement(", "toggleMaximize(",
                "toggleVerticalMaximize(", "reserveOnBar(", "reposition(", "focusedCandidate()",
                "retire(", "removePanel(", "scan(pid:", "trackedWindowIDs()", "recordInteraction()", "transition()",
-               "observeMouseInteraction()", "suspend()"]
+               "observeMouseInteraction()", "recordMouseInteraction(", "suspend()"]
     def controller_declaration(marker):
         try:
             return declaration(controller, marker)

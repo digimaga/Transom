@@ -59,6 +59,20 @@ import TransomCore
         #expect(drag.target == nil)
         #expect(worker.moves.isEmpty)
     }
+    @Test func subsequentMouseDownCancelsOnlyReleasedPendingFocus() {
+        let permit = OperationPermit(lifetime: 180)
+        let drag = DragCoordinator(makePermit: { permit }, activate: { _ in true })
+        let worker = DelayedDragWorker()
+        begin(drag, worker)
+        drag.cancelReleasedPendingFocus()
+        #expect(permit.isValid())
+        drag.ended()
+        drag.cancelReleasedPendingFocus()
+        #expect(!permit.isValid())
+        #expect(drag.target == nil)
+        worker.focusCompletion?(.success(()))
+        #expect(worker.moves.isEmpty)
+    }
     @Test func releasedPendingFocusExpiresAfterThreeSeconds() {
         var now: TimeInterval = 100
         let permit = OperationPermit(lifetime: 180)

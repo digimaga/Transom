@@ -5,6 +5,8 @@ import TransomCore
 
 @MainActor final class FixtureEvent {
     typealias EventTypeMask = NSEvent.EventTypeMask
+    typealias EventType = NSEvent.EventType
+    var type: NSEvent.EventType = .leftMouseDown
     static var local: ((FixtureEvent) -> FixtureEvent?)?
     static var global: ((FixtureEvent) -> Void)?
     static var masks: [EventTypeMask] = []
@@ -118,6 +120,8 @@ final class FixtureWorkspace {
 @MainActor final class DragCoordinator {
     var target: WindowToken?
     var onMoved: ((WindowToken, Rect) -> Void)?
+    var pendingReleased = false
+    func cancelReleasedPendingFocus() { if pendingReleased { cancel(); pendingReleased = false } }
     func cancel() { target = nil }
 }
 
@@ -458,6 +462,21 @@ __CONTROLLER_METHODS__
         let expectedMask: FixtureEvent.EventTypeMask = [.leftMouseDown, .leftMouseDragged, .leftMouseUp,
             .rightMouseDown, .rightMouseDragged, .rightMouseUp, .otherMouseDown, .otherMouseDragged, .otherMouseUp]
         check(FixtureEvent.masks == [expectedMask, expectedMask], "monitors observe only all mouse button phases")
+        controller.drag.target = WindowToken(processInstance: UUID(), pid: 1, windowID: 1, incarnation: 1)
+        controller.drag.pendingReleased = true
+        event.type = .leftMouseUp
+        _ = FixtureEvent.local!(event)
+        check(controller.drag.target != nil, "mouse up retains released pending focus")
+        event.type = .leftMouseDown
+        _ = FixtureEvent.local!(event)
+        check(controller.drag.target == nil, "mouse down cancels released pending focus")
+        for type: NSEvent.EventType in [.rightMouseDown, .otherMouseDown] {
+            controller.drag.target = WindowToken(processInstance: UUID(), pid: 1, windowID: 1, incarnation: 1)
+            controller.drag.pendingReleased = true
+            event.type = type
+            FixtureEvent.global!(event)
+            check(controller.drag.target == nil, "global mouse down cancels released pending focus")
+        }
         let oldLocal = FixtureEvent.local!
         let oldGlobal = FixtureEvent.global!
         check(oldLocal(event) === event, "local monitor returns identical event")
@@ -687,6 +706,14 @@ __CONTROLLER_METHODS__
         worker.pendingFocus.removeFirst()(.success(()))
         check(worker.reserveRequests.map { $0.0 } == [second] && completed == 1,
               "new focus completion reserves only current target")
+
+        let (expired, expiredWorker, expiredToken, _) = setup(frame: frame)
+        expiredWorker.deferFocus = true
+        expired.repositionFixture(expiredToken, worker: expiredWorker, actual: frame, desired: desired) { _ in }
+        expired.currentReservePermit()!.cancel()
+        expiredWorker.pendingFocus.removeFirst()(.success(()))
+        check(expired.currentReservePermit() == nil && expired.currentReserveTarget() == nil, "expired focus releases placement ownership")
+        check(expiredWorker.reserveRequests.isEmpty, "expired focus does not reserve")
 
         let (late, lateWorker, lateFirst, _) = setup(frame: frame)
         let (lateSecond, _) = addSecond(late, worker: lateWorker)

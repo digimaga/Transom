@@ -103,6 +103,10 @@ final class DragCoordinator {
         session.desired = point
         pump()
     }
+    func cancelReleasedPendingFocus() {
+        guard let session, session.released, !session.ready else { return }
+        cancel()
+    }
     func ended() {
         guard let session else { return }
         session.released = true

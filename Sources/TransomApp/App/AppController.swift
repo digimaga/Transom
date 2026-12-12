@@ -226,13 +226,20 @@ final class AppController: NSObject, NSMenuDelegate {
         let mask: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseDragged, .leftMouseUp,
                                           .rightMouseDown, .rightMouseDragged, .rightMouseUp,
                                           .otherMouseDown, .otherMouseDragged, .otherMouseUp]
-        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] _ in
-            MainActor.assumeIsolated { self?.recordInteraction() }
+        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
+            MainActor.assumeIsolated { self?.recordMouseInteraction(event.type) }
         }
         localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
-            MainActor.assumeIsolated { self?.recordInteraction() }
+            MainActor.assumeIsolated { self?.recordMouseInteraction(event.type) }
             return event
         }
+    }
+    private func recordMouseInteraction(_ type: NSEvent.EventType) {
+        guard running else { return }
+        if type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown {
+            drag.cancelReleasedPendingFocus()
+        }
+        recordInteraction()
     }
     private func recordInteraction() {
         guard running else { return }
@@ -659,7 +666,8 @@ final class AppController: NSObject, NSMenuDelegate {
         reservePermit = permit; reserveTarget = token
         _ = NSRunningApplication(processIdentifier: token.pid)?.activate() // best effort; focus() verifies
         worker.focus(token, permit: permit) { [weak self] focusResult in
-            guard let self, self.reservePermit === permit, permit.isValid() else { return }
+            guard let self, self.reservePermit === permit, self.reserveTarget == token else { return }
+            guard permit.isValid() else { self.cancelPendingPlacement(); return }
             if case .failure(let error) = focusResult {
                 self.status(error.localizedDescription)
                 permit.cancel()
