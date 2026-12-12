@@ -376,6 +376,112 @@ private enum AXRegression {
         item.actions = [kAXPressAction]
         return (root, heading, item)
     }
+    @MainActor static func menuLeafSafetyCases() async {
+        let variants: [(String, (AXFixtureNode) -> Void)] = [
+            ("unchanged", { _ in }),
+            ("child added", { $0.children = [AXFixture.make().reference] }),
+            ("popup added", { $0.fields["AXHasPopup"] = NSNumber(value: true) }),
+            ("disabled", { $0.fields[kAXEnabledAttribute] = NSNumber(value: false) }),
+            ("children read failure", { $0.failingValues.insert(kAXChildrenAttribute) }),
+            ("popup read failure", { $0.failingValues.insert("AXHasPopup") })
+        ]
+        for (name, mutate) in variants {
+            let context = context()
+            let (_, _, item) = menuTree(context)
+            guard case .success(let menu) = await prepared(context, permit: OperationPermit()),
+                  let command = context.worker.menus[menu.sessionID]?.commands.keys.first else {
+                check(false, "leaf preparation \(name)"); continue
+            }
+            mutate(item)
+            let result = await executed(context, sessionID: menu.sessionID, commandID: command)
+            check(name == "unchanged" ? succeeded(result) : failed(result), "leaf result \(name)")
+            check(actions() == (name == "unchanged" ? 1 : 0), "leaf press count \(name)")
+        }
+        for change in ["document", "selection", "permit"] {
+            let context = context()
+            _ = menuTree(context)
+            let permit = OperationPermit()
+            guard case .success(let menu) = await prepared(context, permit: permit),
+                  let command = context.worker.menus[menu.sessionID]?.commands.keys.first else {
+                check(false, "final witness preparation \(change)"); continue
+            }
+            AXFixture.readHook = { key in
+                if key == "value:AXHasPopup" {
+                    if change == "document" { context.window.fields[kAXDocumentAttribute] = "fixture://changed" as NSString }
+                    if change == "selection" { context.window.fields[kAXSelectedTextRangeAttribute] = NSValue(range: NSRange(location: 3, length: 1)) }
+                    if change == "permit" { permit.cancel() }
+                    AXFixture.readHook = nil
+                }
+            }
+            let result = await executed(context, sessionID: menu.sessionID, commandID: command)
+            check(failed(result), "final witness rejects \(change)")
+            check(actions() == 0, "final witness no press \(change)")
+        }
+    }
+
+    @MainActor static func menuBoundaryCases() async {
+        for containers in [7, 8] {
+            let context = context()
+            let (_, heading, item) = menuTree(context)
+            var parent = heading
+            for _ in 0..<containers {
+                let container = AXFixture.make()
+                container.fields[kAXRoleAttribute] = kAXMenuRole as NSString
+                parent.children = [container.reference]
+                parent = container
+            }
+            parent.children = [item.reference]
+            if case .success(let menu) = await prepared(context, permit: OperationPermit()) {
+                check(menu.truncated == (containers == 8), "depth \(containers + 1) truncation")
+                check(context.worker.menus[menu.sessionID]?.commands.count == (containers == 7 ? 1 : 0),
+                      "depth \(containers + 1) command count")
+                if containers == 8 { check(menu.entries.last?.title.contains("上限") == true, "depth limit notice") }
+            } else { check(false, "depth preparation \(containers + 1)") }
+        }
+        for total in [499, 500, 501] {
+            let context = context()
+            let (_, heading, item) = menuTree(context)
+            var children = [item.reference]
+            for _ in 1..<total {
+                let other = AXFixture.make()
+                other.fields = item.fields
+                other.actions = item.actions
+                children.append(other.reference)
+            }
+            heading.children = children
+            if case .success(let menu) = await prepared(context, permit: OperationPermit()) {
+                check(menu.truncated == (total >= 500), "count \(total) truncation")
+                check(context.worker.menus[menu.sessionID]?.commands.count == min(total, 499), "count \(total) registered leaves")
+                if total >= 500 { check(menu.entries.last?.title.contains("上限") == true, "count \(total) notice") }
+            } else { check(false, "count preparation \(total)") }
+        }
+    }
+
+    @MainActor static func menuDestinationCase() async {
+        let context = context()
+        let (_, heading, first) = menuTree(context)
+        first.windowID = 801
+        let container = AXFixture.make()
+        container.fields[kAXRoleAttribute] = kAXMenuRole as NSString
+        let secondContainer = AXFixture.make()
+        secondContainer.fields[kAXRoleAttribute] = kAXMenuRole as NSString
+        let second = AXFixture.make(windowID: 802)
+        second.fields = first.fields
+        second.actions = first.actions
+        heading.children = [first.reference, container.reference]
+        container.children = [secondContainer.reference]
+        secondContainer.children = [second.reference]
+        guard case .success(let menu) = await prepared(context, permit: OperationPermit()),
+              let session = context.worker.menus[menu.sessionID],
+              let command = session.commands.first(where: { CFEqual($0.value.element, second.reference) })?.key else {
+            check(false, "nested destination preparation"); return
+        }
+        check(session.commands.count == 2, "same title commands have distinct IDs")
+        let result = await executed(context, sessionID: menu.sessionID, commandID: command)
+        check(succeeded(result), "nested destination succeeds")
+        check(AXFixture.writes == ["action:802:AXPress"], "nested destination exact reference")
+    }
+
     @MainActor static func menuCases() async {
         let changedDuringRead = context()
         _ = menuTree(changedDuringRead)
@@ -461,6 +567,9 @@ private enum AXRegression {
         await AXRegression.placementCases()
         await AXRegression.scanCases()
         await AXRegression.menuCases()
+        await AXRegression.menuLeafSafetyCases()
+        await AXRegression.menuBoundaryCases()
+        await AXRegression.menuDestinationCase()
         AXRegression.mainRunLoopCase()
         print("RESULT accessibility passed=\(AXRegression.count - AXRegression.failures.count) total=\(AXRegression.count)")
         if !AXRegression.failures.isEmpty { exit(1) }

@@ -20,6 +20,7 @@ final class AXFixtureNode {
     var settable: Set<String> = []
     var hasSheet = false
     var failBatch = false
+    var failingValues: Set<String> = []
 
     init(reference: AXUIElement, windowID: UInt32? = nil) {
         self.reference = reference
@@ -107,7 +108,10 @@ enum AX {
         try budget?.check()
         AXFixture.read("value:\(name)")
         if name == kAXWindowsAttribute && AXFixture.listFails { throw TransomError.ax(AXError.cannotComplete.rawValue) }
-        return AXFixture.node(element).fields[name]
+        let node = AXFixture.node(element)
+        if node.failingValues.contains(name) { throw TransomError.ax(AXError.cannotComplete.rawValue) }
+        if name == kAXChildrenAttribute { return node.children as NSArray }
+        return node.fields[name]
     }
     static func element(_ value: CFTypeRef?) -> AXUIElement? {
         guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
