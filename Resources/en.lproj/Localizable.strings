@@ -93,3 +93,7 @@
 "未展開のメニュー" = "Unexpanded Menu";
 "名称なし（非対応）" = "Unnamed (Unsupported)";
 "メニューの取得に失敗しました。元のMacメニューを使用してください。" = "Failed to retrieve the menu. Use the original Mac menu instead.";
+
+/* Placement operation failures */
+"ウィンドウの位置や大きさが一部だけ変更された可能性があります。実際の位置と大きさを確認してください。" = "The window position or size may have been partially changed. Check its actual position and size.";
+"ウィンドウの位置や大きさの変更結果を確認できません。実際の位置と大きさを確認してください。" = "The result of changing the window position or size is unknown. Check its actual position and size.";

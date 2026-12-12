@@ -39,6 +39,8 @@ enum TransomError: LocalizedError {
     case deadline
     case focusMismatch
     case actionUncertain
+    case placementPartial
+    case placementUncertain
 
     var errorDescription: String? {
         switch self {
@@ -56,6 +58,10 @@ enum TransomError: LocalizedError {
         case .focusMismatch:
             return NSLocalizedString("対象ウィンドウのフォーカスを確認できないため、操作しませんでした。",
                                       comment: "Error: couldn't confirm the target window's focus")
+        case .placementPartial:
+            return NSLocalizedString("ウィンドウの位置や大きさが一部だけ変更された可能性があります。実際の位置と大きさを確認してください。", comment: "Error: placement partially applied")
+        case .placementUncertain:
+            return NSLocalizedString("ウィンドウの位置や大きさの変更結果を確認できません。実際の位置と大きさを確認してください。", comment: "Error: placement write result uncertain")
         case .actionUncertain:
             return NSLocalizedString("実行要求への応答がありません。実行済みの可能性があるため自動再試行しません。元アプリを確認してください。",
                                       comment: "Error: no response to the action request, won't auto-retry")

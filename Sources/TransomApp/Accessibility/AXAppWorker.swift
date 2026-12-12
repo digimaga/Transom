@@ -318,53 +318,68 @@ final class AXAppWorker {
             }
             guard permit.isValid(), worker.lifetime.isValid() else { throw TransomError.cancelled }
             // Grow: move first. Shrink: resize first. Neither write is retried or rolled back.
-            if grows { try AX.setPosition(record.element, Point(x: desired.x, y: desired.y)) }
-            else if sizeChanges { try AX.setSize(record.element, desired) }
-            return try AX.frame(record.element)
+            let wroteFirst = grows || sizeChanges
+            if wroteFirst {
+                do {
+                    if grows { try AX.setPosition(record.element, Point(x: desired.x, y: desired.y)) }
+                    else { try AX.setSize(record.element, desired) }
+                } catch { throw TransomError.placementUncertain }
+            }
+            do { return (try AX.frame(record.element), wroteFirst) }
+            catch { if wroteFirst { throw TransomError.placementPartial }; throw error }
         }) { result in
-            guard case .success(let actualStep1) = result else {
+            guard case .success(let (actualStep1, wroteFirst)) = result else {
                 if case .failure(let error) = result { completion(.failure(error)) }
                 return
             }
-            // macOS 27 AX reports the destination while AppKit is still animating the first write.
-            // Resizing during that move clamps the height against the intermediate screen position.
-            // Confirm its actual WindowServer frame before issuing the second, single AX write.
+            // Wait for WindowServer before issuing the next single AX write.
             self.awaitPlacement(token, frame: actualStep1, tolerance: 0.5, permit: permit) { result in
-                if case .failure(let error) = result { completion(.failure(error)); return }
+                if case .failure(let error) = result {
+                    completion(.failure(wroteFirst ? TransomError.placementPartial : error)); return
+                }
                 self.submit({ worker in
-                    let record = try worker.validateFocus(token)
-                    guard permit.isValid(), worker.lifetime.isValid(),
-                          try AX.frame(record.element).approximatelyEquals(actualStep1, tolerance: 2) else {
-                        throw TransomError.stale
+                    let record: Record
+                    do {
+                        record = try worker.validateFocus(token)
+                        guard permit.isValid(), worker.lifetime.isValid(),
+                              try AX.frame(record.element).approximatelyEquals(actualStep1, tolerance: 2) else {
+                            throw TransomError.stale
+                        }
+                        guard permit.isValid(), worker.lifetime.isValid() else { throw TransomError.cancelled }
+                    } catch { if wroteFirst { throw TransomError.placementPartial }; throw error }
+                    let writesSecond = !grows || sizeChanges
+                    if writesSecond {
+                        do {
+                            if grows { try AX.setSize(record.element, desired) }
+                            else { try AX.setPosition(record.element, Point(x: desired.x, y: desired.y)) }
+                        } catch { throw TransomError.placementUncertain }
                     }
-                    guard permit.isValid(), worker.lifetime.isValid() else { throw TransomError.cancelled }
-                    if grows {
-                        if sizeChanges { try AX.setSize(record.element, desired) }
-                    } else {
-                        try AX.setPosition(record.element, Point(x: desired.x, y: desired.y))
-                    }
-                    return try AX.frame(record.element)
+                    do { return try AX.frame(record.element) }
+                    catch { if wroteFirst || writesSecond { throw TransomError.placementPartial }; throw error }
                 }) { result in
                     guard case .success(let actualStep2) = result else {
                         if case .failure(let error) = result { completion(.failure(error)) }
                         return
                     }
                     self.awaitPlacement(token, frame: actualStep2, tolerance: 2, permit: permit) { result in
-                        if case .failure(let error) = result { completion(.failure(error)); return }
+                        if case .failure = result { completion(.failure(TransomError.placementPartial)); return }
                         self.submit({ worker in
-                            let record = try worker.validateFocus(token)
-                            guard permit.isValid() else { throw TransomError.cancelled }
-                            let actual = try AX.frame(record.element)
-                            guard actual.approximatelyEquals(actualStep2, tolerance: 2) else {
-                                throw TransomError.unavailable(NSLocalizedString("アプリが配置を補正しました。実際の配置を確認してください。", comment: "Error: app adjusted the placement, check the actual position"))
-                            }
-                            return actual
+                            do {
+                                let record = try worker.validateFocus(token)
+                                guard permit.isValid() else { throw TransomError.cancelled }
+                                let actual = try AX.frame(record.element)
+                                guard actual.approximatelyEquals(actualStep2, tolerance: 2) else {
+                                    throw TransomError.stale
+                                }
+                                return actual
+                            } catch { throw TransomError.placementPartial }
                         }, completion: completion)
                     }
                 }
             }
         }
     }
+
     /// Read-only confirmation uses the operation's existing permit deadline, with no AX write retry.
     /// CG metadata stays on MainActor; synchronous AX calls stay on the per-app queue.
     @MainActor

@@ -21,6 +21,7 @@ final class AXFixtureNode {
     var hasSheet = false
     var failBatch = false
     var failingValues: Set<String> = []
+    var actionCount = 0
 
     init(reference: AXUIElement, windowID: UInt32? = nil) {
         self.reference = reference
@@ -33,6 +34,14 @@ enum AXFixture {
     static var nextPID: Int32 = pid + 1
     static var nodes: [AXFixtureNode] = []
     static var frontmostPID: Int32? = pid
+    static var focusedPIDThrows = false
+    static var workspacePID: Int32? = pid
+    static var focusOnMain = false
+    static var failWriteAt: Int?
+    static var frameReads = 0
+    static var failFrameAt: Int?
+    static var serverFrame: Rect?
+    static var describeHook: (() -> Void)?
     static var reads: [String] = []
     static var writes: [String] = []
     static var readHook: ((String) -> Void)?
@@ -49,6 +58,14 @@ enum AXFixture {
         nextPID = pid + 1
         nodes = []
         frontmostPID = pid
+        focusedPIDThrows = false
+        workspacePID = pid
+        focusOnMain = false
+        failWriteAt = nil
+        frameReads = 0
+        failFrameAt = nil
+        serverFrame = nil
+        describeHook = nil
         reads = []
         writes = []
         readHook = nil
@@ -83,6 +100,7 @@ enum AXFixture {
         readHook?(key)
     }
     static func performAction(_ element: AXUIElement, _ action: CFString) -> AXError {
+        node(element).actionCount += 1
         writes.append("action:\(node(element).windowID.map(String.init) ?? "node"):\(action)")
         return actionResult
     }
@@ -143,6 +161,7 @@ enum AX {
     }
     static func focusedPID() throws -> Int32? {
         AXFixture.read("focusedPID")
+        if AXFixture.focusedPIDThrows { throw TransomError.ax(AXError.cannotComplete.rawValue) }
         return AXFixture.frontmostPID
     }
     static func string(_ element: AXUIElement, _ name: String, budget: AXBudget? = nil) throws -> String? {
@@ -166,21 +185,28 @@ enum AX {
     }
     static func set(_ element: AXUIElement, _ name: String, _ value: CFTypeRef) throws {
         AXFixture.writes.append("set:\(name)")
+        if name == kAXMainAttribute && AXFixture.focusOnMain {
+            AXFixture.nodes.first(where: { CFEqual($0.reference, AXUIElementCreateApplication(AXFixture.pid)) })?.fields[kAXFocusedWindowAttribute] = element
+        }
     }
     static func setPosition(_ element: AXUIElement, _ point: Point) throws {
         AXFixture.writes.append("position")
+        if AXFixture.failWriteAt == AXFixture.writes.filter({ $0 == "position" || $0 == "size" }).count { throw TransomError.ax(AXError.failure.rawValue) }
         AXFixture.frameValue.x = point.x
         AXFixture.frameValue.y = point.y
         AXFixture.acceptFrameIfConfigured()
     }
     static func setSize(_ element: AXUIElement, _ rect: Rect) throws {
         AXFixture.writes.append("size")
+        if AXFixture.failWriteAt == AXFixture.writes.filter({ $0 == "position" || $0 == "size" }).count { throw TransomError.ax(AXError.failure.rawValue) }
         AXFixture.frameValue.width = rect.width
         AXFixture.frameValue.height = rect.height
         AXFixture.acceptFrameIfConfigured()
     }
     static func frame(_ element: AXUIElement) throws -> Rect {
         AXFixture.read("frame")
+        AXFixture.frameReads += 1
+        if AXFixture.failFrameAt == AXFixture.frameReads { throw TransomError.ax(AXError.failure.rawValue) }
         return AXFixture.frameValue
     }
     static func actions(_ element: AXUIElement, budget: AXBudget? = nil) throws -> [String] {
@@ -207,7 +233,14 @@ enum WindowServer {
     static func flushPendingTransaction() { AXFixture.flushCount += 1 }
     static func describe(_ ids: [UInt32]) -> [Description] {
         AXFixture.describedIDs.append(ids)
+        AXFixture.describeHook?()
         guard ids.contains(777) else { return [] }
-        return [Description(pid: AXFixture.serverPID, frame: AXFixture.frameValue)]
+        return [Description(pid: AXFixture.serverPID, frame: AXFixture.serverFrame ?? AXFixture.frameValue)]
     }
+}
+
+struct FixtureFrontmostApplication { let processIdentifier: Int32 }
+struct NSWorkspace {
+    static let shared = NSWorkspace()
+    var frontmostApplication: FixtureFrontmostApplication? { AXFixture.workspacePID.map { FixtureFrontmostApplication(processIdentifier: $0) } }
 }

@@ -301,6 +301,137 @@ private enum AXRegression {
               "foreign CG owner was checked for exact requested ID")
     }
 
+    @MainActor static func placementFailureAndDelayCases() async {
+        let expected = Rect(x: 100, y: 100, width: 400, height: 300)
+        for desired in [Rect(x: 80, y: 70, width: 800, height: 600),
+                        Rect(x: 120, y: 140, width: 300, height: 200)] {
+            for write in [1, 2] {
+                let c = context()
+                AXFixture.failWriteAt = write
+                let result = await reserved(c, permit: OperationPermit(), expected: expected, desired: desired)
+                if case .failure(TransomError.placementUncertain) = result { check(true, "write failure uncertain \(write)") }
+                else { check(false, "write failure uncertain \(write)") }
+                check(AXFixture.writes.count == write, "no write retry \(write)")
+            }
+            for read in [2, 3, 4] {
+                let c = context()
+                AXFixture.failFrameAt = read
+                let result = await reserved(c, permit: OperationPermit(), expected: expected, desired: desired)
+                if case .failure(TransomError.placementPartial) = result { check(true, "read failure partial \(read)") }
+                else { check(false, "read failure partial \(read)") }
+                check(AXFixture.writes.count == (read <= 3 ? 1 : 2), "read failure preserves write count \(read)")
+            }
+            for stage in [1, 2] {
+                let changed = context()
+                var checks = 0
+                AXFixture.describeHook = {
+                    checks += 1
+                    if checks == stage { AXFixture.frontmostPID = AXFixture.pid + 1 }
+                }
+                let result = await reserved(changed, permit: OperationPermit(), expected: expected, desired: desired)
+                if case .failure(TransomError.placementPartial) = result { check(true, "focus loss after write \(stage)") }
+                else { check(false, "focus loss after write \(stage)") }
+                check(AXFixture.writes.count == stage, "focus loss prevents further writes \(stage)")
+            }
+            for stage in [1, 2] {
+                let changed = context()
+                var checks = 0
+                AXFixture.describeHook = {
+                    checks += 1
+                    if checks == stage { AXFixture.serverPID = AXFixture.pid + 1 }
+                }
+                let result = await reserved(changed, permit: OperationPermit(), expected: expected, desired: desired)
+                if case .failure(TransomError.placementPartial) = result { check(true, "CG failure after write \(stage)") }
+                else { check(false, "CG failure after write \(stage)") }
+                check(AXFixture.writes.count == stage, "CG failure prevents further writes \(stage)")
+            }
+            let c = context()
+            AXFixture.frontmostPID = AXFixture.pid + 1
+            let before = await reserved(c, permit: OperationPermit(), expected: expected, desired: desired)
+            if case .failure(TransomError.focusMismatch) = before { check(true, "before write preserves error") }
+            else { check(false, "before write preserves error") }
+            check(AXFixture.writes.isEmpty, "before write has no writes")
+        }
+        for cancel in [false, true] {
+            let c = context()
+            let permit = OperationPermit()
+            let desired = Rect(x: 80, y: 70, width: 800, height: 600)
+            AXFixture.serverFrame = expected
+            var reads = 0
+            var completions = 0
+            AXFixture.describeHook = {
+                reads += 1
+                if reads == 1 {
+                    check(AXFixture.writes == ["position"], "old CG frame blocks second write")
+                    if cancel { permit.cancel() }
+                } else if reads == 2 {
+                    check(AXFixture.writes == ["position"], "second write waits for CG")
+                    AXFixture.serverFrame = AXFixture.frameValue
+                } else if reads == 3 {
+                    check(AXFixture.writes == ["position", "size"] && completions == 0, "second CG delay blocks success")
+                } else if reads == 4 {
+                    check(completions == 0, "success waits for final CG")
+                    AXFixture.serverFrame = AXFixture.frameValue
+                }
+            }
+            let result: Result<Rect, Error> = await withCheckedContinuation { continuation in
+                c.worker.reserve(c.token, expected: expected, desired: desired, permit: permit) {
+                    completions += 1
+                    continuation.resume(returning: $0)
+                }
+            }
+            check(completions == 1, "placement completes once")
+            if cancel {
+                if case .failure(TransomError.placementPartial) = result { check(true, "cancel after first write partial") }
+                else { check(false, "cancel after first write partial") }
+                check(AXFixture.writes == ["position"], "cancel prevents second write")
+            } else {
+                check(succeeded(result), "delayed CG eventually succeeds")
+                check(AXFixture.writes == ["position", "size"] && reads == 4, "both delayed stages confirmed")
+            }
+        }
+    }
+
+    @MainActor static func buttonAndFrontmostCases() async {
+        for selected in 0..<4 {
+            let c = context()
+            let other = AXFixture.make(windowID: 778)
+            let buttons = (0..<4).map { _ in AXFixture.make() }
+            for b in buttons { b.actions = [kAXPressAction]; b.fields[kAXEnabledAttribute] = NSNumber(value: true) }
+            c.window.fields[kAXCloseButtonAttribute] = buttons[0].reference
+            c.window.fields[kAXMinimizeButtonAttribute] = buttons[1].reference
+            other.fields = c.window.fields
+            other.fields[kAXCloseButtonAttribute] = buttons[2].reference
+            other.fields[kAXMinimizeButtonAttribute] = buttons[3].reference
+            let token = WindowToken(processInstance: c.token.processInstance, pid: c.token.pid, windowID: 778, incarnation: 1)
+            c.worker.records[778] = AXAppWorker.Record(token: token, element: other.reference, snapshot: c.worker.records[777]!.snapshot)
+            let result: Result<Void, Error> = await withCheckedContinuation { continuation in
+                c.worker.pressWindowButton(selected < 2 ? c.token : token,
+                    attribute: selected % 2 == 0 ? kAXCloseButtonAttribute : kAXMinimizeButtonAttribute,
+                    permit: OperationPermit()) { continuation.resume(returning: $0) }
+            }
+            check(succeeded(result), "selected button succeeds \(selected)")
+            for i in 0..<4 { check(buttons[i].actionCount == (i == selected ? 1 : 0), "button destination \(selected) \(i)") }
+        }
+        for switchSucceeds in [true, false] {
+            let c = context()
+            c.application.fields[kAXFocusedWindowAttribute] = AXFixture.make(windowID: 778).reference
+            c.window.settable.insert(kAXMainAttribute)
+            AXFixture.focusOnMain = switchSucceeds
+            let result = await focused(c, permit: OperationPermit())
+            check(switchSucceeds ? succeeded(result) : failed(result), "AXMain focus switch \(switchSucceeds)")
+            check(AXFixture.writes.contains("set:\(kAXMainAttribute)"), "AXMain requested")
+        }
+        for mode in 0..<3 {
+            let c = context()
+            AXFixture.frontmostPID = mode == 0 ? nil : AXFixture.pid + 1
+            AXFixture.focusedPIDThrows = mode == 2
+            let result = await moved(c, permit: OperationPermit(), thorough: false)
+            check(mode == 0 ? succeeded(result) : failed(result), "frontmost PID mode \(mode)")
+            check(AXFixture.writes == (mode == 0 ? ["position"] : []), "frontmost PID write count \(mode)")
+        }
+    }
+
     @MainActor static func mainRunLoopCase() {
         let trackingMode = CFRunLoopMode(rawValue: RunLoop.Mode.eventTracking.rawValue as CFString)
         CFRunLoopAddCommonMode(CFRunLoopGetMain(), trackingMode)
@@ -586,6 +717,8 @@ private enum AXRegression {
         await AXRegression.cancellationCases()
         await AXRegression.quickMoveFrontmostCases()
         await AXRegression.placementCases()
+        await AXRegression.placementFailureAndDelayCases()
+        await AXRegression.buttonAndFrontmostCases()
         await AXRegression.scanCases()
         await AXRegression.menuCases()
         await AXRegression.menuLeafSafetyCases()
