@@ -1,0 +1,31 @@
+独立検証結果（対象 HEAD: 19141e5、静的読解のみ。テスト・実機操作は未実施）
+
+B-02 — 承認。AXMenuStore.swift:178-208,221-230 の AXMenuReader.readChildren は子または AXHasPopup を持つ項目を実行コマンドにしないが、同:99-129 の execute は同じ参照がその後サブメニュー化しても末端性を再確認せず押下する。実アプリで同一参照が維持される頻度は未確認。修正: 同ファイルに末端性判定をまとめ、取得時と execute の最終文脈照合前に新たに子・popup を照会し、不明・失敗は拒否。未対応と一時エラーを区別し、正規の葉の互換性を検証。AX.value は unsupported と noValue を nil にまとめ、AX.elements は不正型を空にするため、失敗を単純な空として扱わない設計が必要。操作の原子性は保証できない。テスト: AccessibilityTests.swift の menuCases と AccessibilityFixture.swift に子追加、popup のみ、取得エラー、通常葉、無効化、応答不明後の再送ゼロ。規模: 中。競合: T-02、PF-03、SEC-04 は AXMenuStore／fixture。
+
+B-03 — 改善案変更。AXUtilities.swift:18-26,39-52 の hasSheet は先頭16子だけ検査し、AXAppWorker.swift:120-135 の scanNow は例外を false として新しい snapshot を保存する。同:174-196 validateFocus は再検査で例外を拒否するが、17番目以降は見逃すため二重照合だけでは防げない。修正: AXUtilities.swift の判定で検出・全範囲の不在確認・不明を区別し、AXAppWorker.scanNow は不明時に既存窓を未更新として hidden、validateFocus は拒否する。単純に上限を削ると AX 応答待ちが操作・走査を詰まらせるので、予算内の完全確認と超過時の不明扱いを先に実装し、継続方式は子構成の変化を検出できる場合に限る。毎回先頭からで子が多い窓は非表示が続き得る。nil／unsupported／不正型を通常の空配列と同一視してよいかは実 AX の互換性確認が必要。新規窓では未確定レコードの生成と通知の重複を避ける。テスト: AccessibilityTests.swift の scanCases／focus と AccessibilityFixture.swift に空・16/17境界・エラー・期限切れ・他窓・同世代復帰。fixture は hasSheet を丸ごと偽装しているため、実装自体のテストには AXUtilities の属性取得を差し替える入口が必要。規模: 中〜大。競合: B-05、PF-01、T-01/05、R-03。
+
+B-05 — 改善案変更。AXAppWorker.swift:74-86,100-104,136-153 の scanNow は0.85秒を見出しと窓で共有し、readHeadings が先に費やすと窓を未更新・hidden にする。空の成功も headings.isEmpty で次回再取得される。修正: 同 scanNow で窓更新を先に行い、残予算で AXMenuStore.swift:39 readHeadings を取得する。既に作った snapshot に新しい見出しを反映するか、次回走査で反映することを明示し、古い見出しは期限切れ後に表示・操作できないようクリアする。空成功と失敗それぞれの再取得時刻を持ち、短い再試行間隔を設ける。見出し再取得を最優先に戻さない。現行 prepareMenu の索引・タイトルと execute の参照・文脈再照合も維持。見出しを後回しにすると多窓で取得が飢餓になるため、予約枠や別の後続ジョブを実測して決める。テスト: AccessibilityTests.swift の scanCases／menuCases と fixture に遅延・空成功・失敗・復帰・差替え・多窓を追加。規模: 中。競合: B-03、PF-01、T-05。
+
+B-15 — 要検証。AXMenuStore.swift:39-48 の readHeadings は空タイトルと特定の先頭名を除外し、HeaderView.swift:204-207,264-284 は残った先頭をアプリボタンへ割り当てる。実OSが問題の順序を返すか不明。修正: まず複数言語・アプリで元の索引と役割を匿名観測し、構造的に区別可能な場合のみ同2ファイルで分類。名前の照合による操作先探索はしない。テスト: AccessibilityTests.swift の menuCases と HeaderView 系試験に未知の先頭、空のアプリ見出し、正常例と各入口の重複なし。規模: 中。競合: B-05、PF-03。
+
+SEC-01 — 要検証。AXMenuStore.swift:50-73,99-125 の witness／execute は対象窓・経路・参照等を確認するが、末端要素の所有PIDを直接照合しない。TransomLab/main.swift:65-66 の保存先は NSApp.mainWindow、照合は AXAppWorker.swift:174-189 の focused window。コードだけで検査欠如は判断できるが、他プロセス要素が得られるか、main と focused が異なり誤保存するかは実 AX・実機なしでは判断できない。修正: Lab の無害な2窓とシステム提供項目を観測し、明示的不一致が実際に危険と判明した場合のみ AXMenuStore.execute に拒否条件を追加。PID 非提供を無条件拒否しない。テスト: AccessibilityTests.swift の menuCases と fixture に別PID／未提供／一致、必要なら Lab 実機の main・focused 分離。規模: 調査中、修正なら中。競合: B-02、T-01/02。
+
+SEC-04 — 要検証。AXMenuStore.swift:50-64 の witness は文書属性を String に収め、OperationPermit.swift:28-40 の ContextStamp／FocusPolicy は Swift 文字列の等値で比較する。正準等価の異なる表記を同一扱いすることは言語仕様から判断できるが、それが実 AX で別文書を意味するかは実機・実文書なしでは判断できない。修正: 合成データで区別される別文書と同一文書の表記揺れを実証してから、必要な識別値のみ厳密比較する。全タイトルへの一律適用は避ける。テスト: AccessibilityTests.swift menuCases に正準等価・通常の別文書・属性なし・変化なし・再送なし。規模: 調査中、修正なら小〜中。競合: B-02、T-02。
+
+PF-01 — 改善案変更。AXAppWorker.swift:100-104,136-146 の scanNow は窓取得の期限が過ぎても、全 records の各要素を elements.contains と CFEqual で探索する。大量窓では同一アプリのシリアルキューを塞ぎ得るが、実負荷は未確認。修正: まず比較回数と待ち時間を測り、必要なら同関数で完全一覧から CFEqual と整合する索引を一度作る。CFSet の AXUIElement 同値・ハッシュ互換性を実参照で実証してから採用し、不在を途中打切りから推定しない。テスト: AccessibilityTests.swift scanCases に重複・別ハンドル・参照交換・部分取得・二回不在、件数を変えた計測を追加。規模: 中。競合: B-03、B-05、T-05、R-03。
+
+PF-03 — 要検証。AXUtilities.swift:18-26,39-44 の属性読込みと変換は全配列を受け、AXMenuStore.swift:39-43,178-189 の40見出し・500要素制限は受信後に適用される。HeaderView.swift:264-289 も文字列を表示に使う。上限位置は静的に判断可能だが、実AXの受信件数・IPC費用と実表示の遅延は実機なしでは判断できない。修正: まず要素数・受信／変換・表示時間を分けて測る。必要なら AXUtilities と AXMenuStore で範囲取得の互換性を検証し、表示側だけの短縮・幅計算改善も比較する。参照・照合文字列、動的子の再読、最終照合は維持。テスト: AccessibilityTests.swift menuCases に499/500/501、動的子、長い日本語・結合文字、MenuTests.swift に表示順・省略。規模: 調査中、修正なら中〜大。競合: B-02、B-15、T-02。
+
+T-01 — 承認。AXAppWorker.swift:201-226 focus／284-303 pressWindowButton は対象窓を照合するが、AccessibilityTests.swift:67-75 は close のみ、AccessibilityFixture.swift:133-150 は状態を単純化している。誤ボタンやフォーカス移行失敗を見逃し得る。修正: 製品側は変えず同2テストファイルで2窓・別ボタン参照、実際の set の状態遷移と宛先を記録する。テスト: close／minimize 各対象1回・他0、AXMain のみ、失敗、前面PID nil／別PID／throw、取消・再送なし。規模: 中。競合: B-03、T-02/03。
+
+T-02 — 承認。AXMenuStore.swift:144-175,178-230 の階層・上限・参照照合に対し、AccessibilityTests.swift:364-429 の menuTree／menuCases は単純な1階層で、MenuTests.swift:219 の表示側試験は事前構築した項目を使う。後段の文脈再照合も独立に検証されない。修正: AccessibilityTests.swift、AccessibilityFixture.swift、必要に応じ MenuTests.swift に多段・同名別参照・深さ境界・499/500/501・見出し不一致・最後の読取り中の文脈変更を追加。葉数と総数を別に数え、500番目の期待は先に契約を確定。B-02の動的子と不明応答後の再送なしも同群で試す。規模: 中。競合: B-02、SEC-04、PF-03、T-01/03。
+
+T-03 — 承認。AXAppWorker.swift:307-383 の reserve／awaitPlacement は各段で画面側の枠を照合する一方、AccessibilityFixture.swift:159-173,194-201 は AX と CG に同じ frameValue を使う。反映遅れを再現できない。修正: 同 fixture に独立した AX 枠と CG 枠、読取りイベントでの更新を設け、AccessibilityTests.swift:257-301 の配置ケースへ旧枠中は次段なし、反映後に次段、途中取消、最終反映待ちを追加する。sleep の長さを合否にしない。規模: 中。競合: T-01/02。
+
+T-05 — 承認。AppController.swift:274-292 の scan は失敗時に保持・非表示、現 worker の成功時に snapshot／hidden を交換する。ControllerTests.swift.in:490-519 の scanAndTransitionCases は失敗後に同 worker の正常復帰を検査せず、PresenceRefreshTests.swift:30-42 は不明の後に明示復帰を挟む。修正: 同 Controller 試験に失敗→同 worker 成功で値交換・表示／対象判定を、同 Core 試験と AccessibilityTests.swift scanCases に不在→不明→不在、および途中復帰の対照を追加。規模: 中。競合: B-03、B-05、PF-01。
+
+R-03 — 改善案変更。AXAppWorker.swift:55-69 の observeWindow／unobserveWindow は同じ6通知を別々に列挙し、AXObserverHub.swift:11-30 は source の追加と解除を担当する。現時点で通知漏れや実害は確定していない。修正: まず AXAppWorker 内の通知配列だけ共通化し、追加・解除の呼出し順は維持。stop 時の追加解除は実配送の証拠なしに加えない。テスト: AccessibilityFixture.swift は通知呼出しを禁止するため、それを単に許可せず、登録／解除を記録できる専用 seam か限定 fixture を設け、置換・2回不在・旧 worker 停止の組を確認。実通知は別途実機。規模: 共通化は小、観測基盤は中。競合: B-03、B-05、PF-01。
+
+D-02 — 改善案変更。RuntimeModels.swift:12-31 の WindowSnapshot.frame／bundleIdentifier と ApplicationScan.complete は構築されるが、AppController.swift:283-287 の scan は complete を消費しない。一方 AXAppWorker.swift:117-133 の frame は適格サイズ判定に必要。利用先の少なさ自体は不具合ではないため、保守上の必要性があるときだけ RuntimeModels.swift／AXAppWorker.swift の snapshot 内2項目を除去し、complete と公開 Core 契約は残す。テスト: AccessibilityTests.swift scanCases、ControllerTests.swift.in scanAndTransitionCases と MenuTests.swift の fixture 初期化、適格サイズと部分取得・除外設定を確認。規模: 小〜中。競合: B-03、B-05、T-05。
+
+補足: 追跡ファイルは編集していない。docs/audit/ は開始時点で未追跡。実機検証やテストは実施していない。ワーカー: なし（依頼で他のAIワーカーを禁止）、エスカレーション: なし。
