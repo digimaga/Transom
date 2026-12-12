@@ -52,6 +52,10 @@ public enum Geometry {
         let fitsVertically = header.y >= visibleFrame.y - 0.5 && header.maxY <= visibleFrame.maxY + 0.5
         return fitsVertically && header.intersection(visibleFrame) != nil ? header : nil
     }
+    public static func hasReservedSpace(for actual: Rect, desired: Rect, in screen: Rect,
+                                        headerHeight: Double = headerHeight) -> Bool {
+        actual.approximatelyEquals(desired) && externalHeader(for: actual, in: screen, height: headerHeight) != nil
+    }
     /// The panel that hosts a header: the header itself plus the opaque backfill band below it. The band
     /// keeps the header's x and width (the target's own), so it can only ever show through the target's
     /// rounded corners, never beside the window. Callers keep using `externalHeader` for space checks.

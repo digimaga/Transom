@@ -30,6 +30,7 @@ import TransomCore
 @MainActor final class AXObserverHub {
     static let shared = AXObserverHub()
     func removeAll() {}
+    func remove(pid: Int32) {}
 }
 
 struct ScreenGeometry {
@@ -141,6 +142,7 @@ final class FixtureWorkspace {
         if deferReserve { pendingReserve.append(completion) }
         else { completion(.success(applied)) }
     }
+    func stop() {}
     func scan(completion: @escaping @MainActor (Result<ApplicationScan, Error>) -> Void) {
         pendingScan.append(completion)
     }
@@ -227,7 +229,8 @@ __TRACKER_BINDINGS__
     func scanFixture(_ pid: Int32) { scan(pid: pid) }
     func observeFixture() { observeMouseInteraction() }
     func suspendFixture() { suspend() }
-    func retire(_ pid: Int32) { workers.removeValue(forKey: pid) }
+    func removeFixturePanel(_ token: WindowToken) { removePanel(token) }
+    func retireFixture(_ pid: Int32) { retire(pid) }
 
 __CONTROLLER_METHODS__
 }
@@ -451,6 +454,93 @@ __CONTROLLER_METHODS__
               "reserveFocused preserves other token")
     }
 
+    static func stalePlacementCases() {
+        for action in 0..<3 {
+            let (controller, worker, token, _) = setup()
+            worker.deferFocus = true
+            controller.toggleFull(token)
+            switch action {
+            case 0: controller.activateFixture(token)
+            case 1: controller.pressFixtureButton(token, attribute: "AXCloseButton")
+            default: controller.reserveBar(token)
+            }
+            worker.pendingFocus.removeFirst()(.success(()))
+            check(worker.reserveRequests.isEmpty, "new action \(action) cancels pending placement")
+            if action == 1 { check(worker.buttonRequests.first?.2.isValid() == true, "close remains valid") }
+        }
+        for vertical in [false, true] {
+            let (controller, worker, token, _) = setup()
+            worker.deferReserve = true
+            if vertical { controller.toggleVertical(token) } else { controller.toggleFull(token) }
+            let applied = worker.reserveRequests[0].2
+            controller.suspendFixture()
+            worker.pendingReserve.removeFirst()(.success(applied))
+            check(controller.fullHistory(token) == nil && controller.verticalHistory(token) == nil,
+                  "suspend prevents late placement history")
+        }
+    }
+
+    static func placementBoundaryCases() {
+        for shortfall in [0.5, 1.0, 1.5] {
+            for frontmost in [false, true] {
+                let frame = Rect(x: 100, y: 60 - shortfall, width: 400, height: 300)
+                let (controller, worker, token, _) = setup(frame: frame)
+                if frontmost { controller.reserveFrontmost() } else { controller.reserveBar(token) }
+                check(worker.reserveRequests.count == (shortfall == 0.5 ? 0 : 1),
+                      "reserve entry respects header tolerance")
+            }
+        }
+        let (controller, worker, first, _) = setup()
+        let (second, _) = addSecond(controller, worker: worker)
+        worker.deferFocus = true
+        controller.toggleFull(first)
+        controller.activateFixture(second)
+        worker.pendingFocus.removeFirst()(.success(()))
+        check(worker.reserveRequests.isEmpty && worker.focusPermits.last?.isValid() == true,
+              "other window replaces placement and keeps its focus")
+        let (different, oldWorker, oldToken, _) = setup()
+        let descriptor = ApplicationDescriptor(instance: UUID(), pid: oldToken.pid + 1, name: "Other",
+                                               bundleIdentifier: nil, launchDate: nil)
+        let newWorker = AXAppWorker(descriptor: descriptor)
+        let other = WindowToken(processInstance: descriptor.instance, pid: descriptor.pid, windowID: 900, incarnation: 1)
+        let frame = Rect(x: 100, y: 100, width: 400, height: 300)
+        let snapshot = WindowSnapshot(token: other, appName: "Other", bundleIdentifier: nil, title: "Other",
+                                      frame: frame, focused: false, minimized: false, fullscreen: false, modal: false,
+                                      eligible: true, headings: [], observedAt: ProcessInfo.processInfo.systemUptime)
+        different.add(newWorker, snapshots: [snapshot])
+        WindowServer.windows[other.windowID] = window(other.windowID, other.pid, frame)
+        different.requestMetadata()
+        let panel = HeaderPanel(); panel.targetFrame = frame; different.setPanel(other, panel)
+        oldWorker.deferFocus = true
+        different.toggleFull(oldToken)
+        different.pressFixtureButton(other, attribute: "AXCloseButton")
+        oldWorker.pendingFocus.removeFirst()(.success(()))
+        check(oldWorker.reserveRequests.isEmpty && newWorker.buttonRequests.first?.2.isValid() == true,
+              "other process close replaces placement and remains valid")
+    }
+
+    static func removalPlacementCases() {
+        for removal in 0..<3 {
+            for fails in [false, true] {
+                let (controller, worker, token, _) = setup()
+                let (other, _) = addSecond(controller, worker: worker)
+                controller.toggleFull(other)
+                let otherHistory = controller.fullHistory(other)?.applied
+                worker.deferReserve = true
+                controller.toggleVertical(token)
+                let applied = worker.reserveRequests.last!.2
+                if removal == 0 { controller.removeFixturePanel(token) }
+                else if removal == 1 { controller.retireFixture(token.pid) }
+                else { controller.suspendFixture() }
+                let before = controller.statusMessages.count
+                worker.pendingReserve.removeFirst()(fails ? .failure(TransomError.focusMismatch) : .success(applied))
+                check(controller.verticalHistory(token) == nil, "removed target cannot acquire history")
+                check(controller.statusMessages.count == before + (fails ? 1 : 0), "sent failure is reported once")
+                if removal == 0 { check(controller.fullHistory(other)?.applied == otherHistory, "other history survives removal") }
+            }
+        }
+    }
+
     static func completionCases() {
         let frame = Rect(x: 100, y: 100, width: 400, height: 300)
         let desired = Rect(x: 100, y: 60, width: 400, height: 340)
@@ -655,6 +745,9 @@ __CONTROLLER_METHODS__
         ControllerRegression.trackerCases()
         ControllerRegression.monitorCases()
         ControllerRegression.placementCases()
+        ControllerRegression.stalePlacementCases()
+        ControllerRegression.removalPlacementCases()
+        ControllerRegression.placementBoundaryCases()
         ControllerRegression.completionCases()
         ControllerRegression.scanAndTransitionCases()
         await ControllerRegression.pendingFocusContextCases()

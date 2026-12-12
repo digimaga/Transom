@@ -43,6 +43,14 @@ import Foundation
         #expect(Geometry.externalHeader(for: output, in: screen) != nil)
         #expect(input.y == 25)
     }
+    @Test func testReservedSpaceMatchesHeaderTolerance() throws {
+        for (shortfall, expected) in [(0.5, true), (1.0, false), (1.5, false)] {
+            let actual = Rect(x: 100, y: 55 - shortfall, width: 700, height: 500)
+            let desired = try #require(Geometry.reserveSpace(for: actual, in: screen))
+            #expect((Geometry.externalHeader(for: actual, in: screen) != nil) == expected)
+            #expect(Geometry.hasReservedSpace(for: actual, desired: desired, in: screen) == expected)
+        }
+    }
     @Test func testReserveIsIdempotent() throws {
         let input = Rect(x: 10, y: 25, width: 700, height: 850)
         let first = try #require(Geometry.reserveSpace(for: input, in: screen))

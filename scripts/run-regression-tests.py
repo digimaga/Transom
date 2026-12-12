@@ -135,10 +135,10 @@ def controller_source(read):
     runtime = read("Sources/TransomApp/App/RuntimeModels.swift")
     server = read("Sources/TransomApp/WindowServer/WindowServer.swift")
     methods = ["follow(", "worker(for ", "snapshot(for ", "valid(", "observeWorkspace()",
-               "cancelPendingActivation()", "activate(",
+               "cancelPendingActivation()", "cancelPendingPlacement()", "activate(",
                "pressWindowButton(", "toggleMaximize(",
                "toggleVerticalMaximize(", "reserveOnBar(", "reposition(", "focusedCandidate()",
-               "scan(pid:", "trackedWindowIDs()", "recordInteraction()", "transition()",
+               "retire(", "removePanel(", "scan(pid:", "trackedWindowIDs()", "recordInteraction()", "transition()",
                "observeMouseInteraction()", "suspend()"]
     def controller_declaration(marker):
         try:

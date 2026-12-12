@@ -269,7 +269,7 @@ final class AppController: NSObject, NSMenuDelegate {
         for token in Array(panels.keys) where token.pid == pid { removePanel(token) }
         if menus.target?.pid == pid { menus.cancel() }
         if drag.target?.pid == pid { drag.cancel() }
-        if reserveTarget?.pid == pid { reservePermit?.cancel() }
+        if reserveTarget?.pid == pid { cancelPendingPlacement() }
     }
     private func scan(pid: Int32) {
         guard let state = workers[pid], !state.scanning else { return }
@@ -347,7 +347,7 @@ final class AppController: NSObject, NSMenuDelegate {
     }
     private func transition() {
         quarantineUntil = ProcessInfo.processInfo.systemUptime + 0.45
-        menus.cancel(); drag.cancel(); reservePermit?.cancel(); cancelPendingActivation()
+        menus.cancel(); drag.cancel(); cancelPendingPlacement(); cancelPendingActivation()
         panels.values.forEach { $0.hide() }
         metadata = nil
         dirtyApplications.formUnion(workers.keys)
@@ -361,7 +361,7 @@ final class AppController: NSObject, NSMenuDelegate {
         globalMouseMonitor = nil
         interactionUntil = 0
         tracker.stop()
-        menus.cancel(); drag.cancel(); reservePermit?.cancel(); cancelPendingActivation()
+        menus.cancel(); drag.cancel(); cancelPendingPlacement(); cancelPendingActivation()
         extraPermits.forEach { $0.cancel() }; extraPermits.removeAll()
         for pid in Array(workers.keys) { retire(pid) }
         panels.values.forEach { $0.close() }; panels.removeAll()
@@ -478,12 +478,14 @@ final class AppController: NSObject, NSMenuDelegate {
         panel.headerView.onMenu = { [weak self, weak panel] headings, anchor in
             guard let self, let panel else { return }
             self.cancelPendingActivation()
+            self.cancelPendingPlacement()
             self.drag.cancel()
             self.menus.request(target: token, headings: headings, panel: panel, anchor: anchor)
         }
         panel.headerView.onActivate = { [weak self] in self?.activate(token) }
         panel.headerView.onDragBegan = { [weak self, weak panel] mouseDownPoint in
             self?.cancelPendingActivation()
+            self?.cancelPendingPlacement()
             guard let self, let panel, self.valid(token), let worker = self.worker(for: token),
                   let frame = panel.targetFrame, let geometry = ScreenGeometry.current() else { return }
             self.menus.cancel()
@@ -504,6 +506,7 @@ final class AppController: NSObject, NSMenuDelegate {
     /// request is sent once and never retried (a close may be answered by the app's own save dialog).
     private func pressWindowButton(_ token: WindowToken, attribute: String) {
         cancelPendingActivation()
+        cancelPendingPlacement()
         guard valid(token), let worker = worker(for: token) else { return }
         menus.cancel(); drag.cancel()
         let permit = OperationPermit(lifetime: 3)
@@ -521,6 +524,7 @@ final class AppController: NSObject, NSMenuDelegate {
     /// frame recorded here. This is the explicit user command that authorizes moving/resizing this window.
     private func toggleMaximize(_ token: WindowToken) {
         cancelPendingActivation()
+        cancelPendingPlacement()
         guard valid(token), let worker = worker(for: token),
               let actual = metadata?.byID[token.windowID]?.frame,
               let geometry = ScreenGeometry.current(),
@@ -530,7 +534,7 @@ final class AppController: NSObject, NSMenuDelegate {
                                       comment: "Status: the target window can't be maximized"))
             return
         }
-        menus.cancel(); drag.cancel(); reservePermit?.cancel()
+        menus.cancel(); drag.cancel()
         let history = restoreFrames[token]
         let restoring = actual.approximatelyEquals(maximized, tolerance: 2) || history?.matches(actual) == true
         guard let desired = restoring ? history?.restorationFrame(from: actual) : maximized else {
@@ -558,6 +562,7 @@ final class AppController: NSObject, NSMenuDelegate {
     /// Pressing it again restores the frame recorded here, like the maximize button.
     private func toggleVerticalMaximize(_ token: WindowToken) {
         cancelPendingActivation()
+        cancelPendingPlacement()
         guard valid(token), let worker = worker(for: token),
               let actual = metadata?.byID[token.windowID]?.frame,
               let geometry = ScreenGeometry.current(),
@@ -567,7 +572,7 @@ final class AppController: NSObject, NSMenuDelegate {
                                       comment: "Status: the target window can't be maximized"))
             return
         }
-        menus.cancel(); drag.cancel(); reservePermit?.cancel()
+        menus.cancel(); drag.cancel()
         let vertical = Rect(x: actual.x, y: filled.y, width: actual.width, height: filled.height)
         let history = verticalRestoreFrames[token]
         let restoring = actual.approximatelyEquals(vertical, tolerance: 2) || history?.matches(actual, verticalOnly: true) == true
@@ -597,6 +602,7 @@ final class AppController: NSObject, NSMenuDelegate {
     /// run on the bar it was chosen from rather than the frontmost window.
     private func reserveOnBar(_ token: WindowToken) {
         cancelPendingActivation()
+        cancelPendingPlacement()
         guard valid(token), let worker = worker(for: token),
               let actual = metadata?.byID[token.windowID]?.frame,
               let geometry = ScreenGeometry.current(),
@@ -606,12 +612,12 @@ final class AppController: NSObject, NSMenuDelegate {
                                       comment: "Status: the clicked window can't reserve bar space"))
             return
         }
-        if actual.approximatelyEquals(desired) {
+        if Geometry.hasReservedSpace(for: actual, desired: desired, in: screen, headerHeight: barHeight) {
             status(NSLocalizedString("このウィンドウには既に空間があります。位置は変更しませんでした。",
                                       comment: "Status: window already has reserved space"))
             return
         }
-        menus.cancel(); drag.cancel(); reservePermit?.cancel()
+        menus.cancel(); drag.cancel()
         reposition(token, worker: worker, actual: actual, desired: desired) { [weak self] result in
             guard let self else { return }
             switch result {
@@ -630,6 +636,7 @@ final class AppController: NSObject, NSMenuDelegate {
     private func reposition(_ token: WindowToken, worker: AXAppWorker, actual: Rect, desired: Rect,
                             completion: @escaping @MainActor (Result<Rect, Error>) -> Void) {
         cancelPendingActivation()
+        cancelPendingPlacement()
         let permit = OperationPermit(lifetime: 5)
         reservePermit = permit; reserveTarget = token
         _ = NSRunningApplication(processIdentifier: token.pid)?.activate() // best effort; focus() verifies
@@ -639,12 +646,18 @@ final class AppController: NSObject, NSMenuDelegate {
                 self.status(error.localizedDescription)
                 permit.cancel()
                 self.reserveTarget = nil
+                self.reservePermit = nil
                 return
             }
             worker.reserve(token, expected: actual, desired: desired, permit: permit) { [weak self] result in
-                guard let self, self.reservePermit === permit else { return }
+                guard let self else { return }
+                guard self.reservePermit === permit, self.running, self.panels[token] != nil else {
+                    if case .failure(let error) = result { self.status(error.localizedDescription) }
+                    return
+                }
                 permit.cancel()
                 self.reserveTarget = nil
+                self.reservePermit = nil
                 completion(result)
             }
         }
@@ -655,11 +668,17 @@ final class AppController: NSObject, NSMenuDelegate {
     }
     private func removePanel(_ token: WindowToken) {
         if pendingActivation?.token == token { cancelPendingActivation() }
+        if reserveTarget == token { cancelPendingPlacement() }
         menus.cancel(ifTarget: token)
         if drag.target == token { drag.cancel() }
         panels.removeValue(forKey: token)?.close()
         restoreFrames[token] = nil
         verticalRestoreFrames[token] = nil
+    }
+    private func cancelPendingPlacement() {
+        reservePermit?.cancel()
+        reservePermit = nil
+        reserveTarget = nil
     }
     private func cancelPendingActivation() {
         pendingActivation?.permit.cancel()
@@ -667,6 +686,7 @@ final class AppController: NSObject, NSMenuDelegate {
     }
     private func activate(_ token: WindowToken) {
         cancelPendingActivation()
+        cancelPendingPlacement()
         guard valid(token), let worker = worker(for: token) else { return }
         let permit = OperationPermit(lifetime: 3)
         pendingActivation = (token, permit)
@@ -902,7 +922,7 @@ final class AppController: NSObject, NSMenuDelegate {
         return workers.values.flatMap(\.snapshots).first { $0.token.pid == pid && $0.focused && valid($0.token) }
     }
     @objc private func reserveFocused() {
-        menus.cancel(); drag.cancel(); reservePermit?.cancel(); cancelPendingActivation()
+        menus.cancel(); drag.cancel(); cancelPendingPlacement(); cancelPendingActivation()
         guard let snapshot = focusedCandidate(), let worker = worker(for: snapshot.token),
               let actual = metadata?.byID[snapshot.token.windowID]?.frame,
               let geometry = ScreenGeometry.current(),
@@ -912,7 +932,7 @@ final class AppController: NSObject, NSMenuDelegate {
                                       comment: "Status: no eligible window to reserve space on"))
             return
         }
-        if actual.approximatelyEquals(desired) {
+        if Geometry.hasReservedSpace(for: actual, desired: desired, in: screen, headerHeight: barHeight) {
             status(NSLocalizedString("このウィンドウには既に空間があります。位置は変更しませんでした。",
                                       comment: "Status: window already has reserved space"))
             return
@@ -921,9 +941,14 @@ final class AppController: NSObject, NSMenuDelegate {
         reservePermit = permit; reserveTarget = snapshot.token
         // This menu item is the explicit authorization to move/resize this one window.
         worker.reserve(snapshot.token, expected: actual, desired: desired, permit: permit) { [weak self] result in
-            guard let self, self.reservePermit === permit else { return }
+            guard let self else { return }
+            guard self.reservePermit === permit, self.running, self.panels[snapshot.token] != nil else {
+                if case .failure(let error) = result { self.status(error.localizedDescription) }
+                return
+            }
             permit.cancel()
             self.reserveTarget = nil
+            self.reservePermit = nil
             switch result {
             case .success(let applied):
                 self.statusPlacement(applied, desired: desired, success: NSLocalizedString("最前面の1枚にバー用の空間を確保しました。",
