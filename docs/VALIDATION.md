@@ -8,7 +8,7 @@
 
 ## 2026-12-12：統合後の自動検証
 
-対象は独立レビュー3回分の指摘の修正まで取り込んだ統合コミット `bacd64b`（件数を書き換えた文書の commit の直前）。macOS 27.0.1（26A434）／arm64／Xcode 27.2（27B52）／Apple Swift 6.4.2、言語モード5。`bash scripts/verify.sh` は終了0で、Transom・TransomLabのコンパイル、Swiftテスト75件（15 suite）、回帰検証5群（accessibility 291/291、controller 154/154、menu 6/6、gesture 2/2、shell 2/2）が成功した。`LC_ALL=C LANG=C python3 scripts/check-source.py` も終了0。実GUI・実AX・WindowServerの受入、配布用ビルドと更新・復旧は未実施。
+対象は独立レビュー4回分の指摘の修正まで取り込んだ統合コミット `99ae41d`（件数を書き換えた文書の commit の直前）。macOS 27.0.1（26A434）／arm64／Xcode 27.2（27B52）／Apple Swift 6.4.2、言語モード5。`bash scripts/verify.sh` は終了0で、Transom・TransomLabのコンパイル、Swiftテスト75件（15 suite）、回帰検証5群（accessibility 291/291、controller 154/154、menu 6/6、gesture 2/2、shell 2/2）が成功した。`LC_ALL=C LANG=C python3 scripts/check-source.py` も終了0。実GUI・実AX・WindowServerの受入、配布用ビルドと更新・復旧は未実施。
 
 ## 2026-10-26：監査の要検証項目と操作競合2件の修正
 
