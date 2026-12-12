@@ -22,6 +22,7 @@ final class DragCoordinator {
         let permit: OperationPermit
         var ready = false
         var released = false
+        var releasedAt: TimeInterval?
         var inFlight = false
         var desired: Point?
         var lastThoroughCheck: TimeInterval = 0
@@ -40,21 +41,27 @@ final class DragCoordinator {
     private var session: Session?
     private let makePermit: () -> OperationPermit
     private let activate: (WindowToken) -> Bool
+    private let clock: () -> TimeInterval
+    private static let releaseTimeout: TimeInterval = 3
     init(makePermit: @escaping () -> OperationPermit = { OperationPermit(lifetime: 180) },
          activate: @escaping (WindowToken) -> Bool = { token in
              guard let app = NSRunningApplication(processIdentifier: token.pid), !app.isTerminated else { return false }
              _ = app.activate()
              return true
-         }) {
+         }, clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.makePermit = makePermit
         self.activate = activate
+        self.clock = clock
     }
     /// Height of the external header; a drag keeps this much of the bar reachable on the target screen.
     var headerHeight = Geometry.headerHeight
     var target: WindowToken? { session?.token }
 
     func releaseIfExpired() {
-        if let session, !session.permit.isValid() { cancel() }
+        guard let session else { return }
+        if !session.permit.isValid() || (!session.ready && session.releasedAt.map { clock() - $0 >= Self.releaseTimeout } == true) {
+            cancel()
+        }
     }
 
     func cancel() {
@@ -98,8 +105,8 @@ final class DragCoordinator {
     }
     func ended() {
         guard let session else { return }
-        if !session.ready && session.desired == nil { cancel(); return }
         session.released = true
+        if session.releasedAt == nil { session.releasedAt = clock() }
         pump()
     }
     private func pump() {

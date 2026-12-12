@@ -48,13 +48,28 @@ import TransomCore
         #expect(drag.target == nil)
         #expect(worker.moves.count == 1)
     }
-    @Test func releaseBeforeFocusEndsSession() {
-        let drag = DragCoordinator(activate: { _ in true })
+    @Test func clickBeforeFocusWaitsAndEndsWithoutMoving() {
+        let permit = OperationPermit(lifetime: 180)
+        let drag = DragCoordinator(makePermit: { permit }, activate: { _ in true })
         let worker = DelayedDragWorker()
         begin(drag, worker); drag.ended()
-        #expect(drag.target == nil)
+        #expect(drag.target == token)
+        #expect(permit.isValid())
         worker.focusCompletion?(.success(()))
         #expect(drag.target == nil)
+        #expect(worker.moves.isEmpty)
+    }
+    @Test func releasedPendingFocusExpiresAfterThreeSeconds() {
+        var now: TimeInterval = 100
+        let permit = OperationPermit(lifetime: 180)
+        let drag = DragCoordinator(makePermit: { permit }, activate: { _ in true }, clock: { now })
+        let worker = DelayedDragWorker()
+        begin(drag, worker); drag.ended()
+        now += 2.99; drag.releaseIfExpired()
+        #expect(drag.target == token); #expect(permit.isValid())
+        now += 0.02; drag.releaseIfExpired()
+        #expect(drag.target == nil); #expect(!permit.isValid())
+        worker.focusCompletion?(.success(()))
         #expect(worker.moves.isEmpty)
     }
     @Test func releaseWithMovementBeforeFocusMovesToLatestPoint() {
