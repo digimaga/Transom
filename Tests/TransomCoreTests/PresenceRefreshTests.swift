@@ -41,4 +41,16 @@ import Testing
         #expect(next.removed.isEmpty)
         #expect(tracker.reconcile(known: [window], observed: [], refreshed: []).removed.isEmpty)
     }
+    @Test func absenceAcrossUnknownAndExplicitReturn() {
+        let window = token(1)
+        var absent = PresenceTracker()
+        _ = absent.reconcile(known: [window], observed: [], refreshed: [])
+        #expect(absent.reconcile(known: [window], observed: nil, refreshed: []).removed.isEmpty)
+        #expect(absent.reconcile(known: [window], observed: [], refreshed: []).removed == [window])
+        var returned = PresenceTracker()
+        _ = returned.reconcile(known: [window], observed: [], refreshed: [])
+        _ = returned.reconcile(known: [window], observed: nil, refreshed: [])
+        #expect(returned.reconcile(known: [window], observed: [window], refreshed: [window]).hidden.isEmpty)
+        #expect(returned.reconcile(known: [window], observed: [], refreshed: []).removed.isEmpty)
+    }
 }

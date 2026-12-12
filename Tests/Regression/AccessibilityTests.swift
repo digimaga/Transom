@@ -129,7 +129,7 @@ private enum AXRegression {
             ("minimized", { $0.window.fields[kAXMinimizedAttribute] = NSNumber(value: true) }),
             ("fullscreen", { $0.window.fields["AXFullScreen"] = NSNumber(value: true) }),
             ("modal", { $0.window.fields["AXModal"] = NSNumber(value: true) }),
-            ("sheet", { $0.window.hasSheet = true }),
+            ("sheet", { context in context.window.fields["AXSheets"] = [AXFixture.make().reference] as NSArray }),
             ("role", { $0.window.fields[kAXRoleAttribute] = "AXDialog" as NSString }),
             ("subrole", { $0.window.fields[kAXSubroleAttribute] = "AXDialog" as NSString })
         ]
@@ -516,6 +516,74 @@ private enum AXRegression {
         } else { check(false, "reappeared window succeeds") }
     }
 
+    @MainActor static func sheetAndHeadingCases() async {
+        for position in [1, 16, 17, 20] {
+            let context = context()
+            context.window.children = (1...20).map { index in
+                let child = AXFixture.make()
+                child.fields[kAXRoleAttribute] = (index == position ? "AXSheet" : "AXButton") as NSString
+                return child.reference
+            }
+            let result = await scanned(context.worker)
+            if case .success(let scan) = result {
+                check(scan.windows.first?.modal == true, "sheet at position \(position) detected")
+            } else { check(false, "sheet scan succeeds at \(position)") }
+        }
+        for failure in ["attribute", "budget"] {
+            let context = context()
+            let other = AXFixture.make(windowID: 778)
+            other.fields = context.window.fields
+            context.application.fields[kAXWindowsAttribute] = [other.reference, context.window.reference] as NSArray
+            _ = await scanned(context.worker)
+            if failure == "attribute" { context.window.failedAttributes.insert(kAXChildrenAttribute) }
+            else { AXFixture.readHook = { key in if key == "children" { Thread.sleep(forTimeInterval: 0.9) } } }
+            let failedScan = await scanned(context.worker)
+            if case .success(let scan) = failedScan {
+                check(scan.hidden.contains(context.token), "\(failure) hides uncertain sheet window")
+                if failure == "attribute" { check(scan.windows.contains { $0.token.windowID == 778 && !scan.hidden.contains($0.token) }, "other window continues") }
+            } else { check(false, "\(failure) scan returns") }
+            AXFixture.readHook = nil
+            if failure == "budget" { AXFixture.readHook = { if $0 == "children" { Thread.sleep(forTimeInterval: 0.9) } } }
+            let press = await pressed(context, permit: OperationPermit())
+            check(failed(press) && actions() == 0, "\(failure) sheet uncertainty prevents press")
+            AXFixture.readHook = nil
+            context.window.failedAttributes.removeAll()
+            let recovered = await scanned(context.worker)
+            if case .success(let scan) = recovered {
+                check(!scan.hidden.contains(context.token) && scan.windows.contains { $0.token == context.token }, "\(failure) recovers same incarnation")
+            } else { check(false, "\(failure) recovers") }
+        }
+        for mode in ["empty", "failure", "delay"] {
+            let context = context()
+            if mode == "failure" { context.application.failedAttributes.insert(kAXMenuBarAttribute) }
+            if mode == "delay" { AXFixture.readHook = { if $0 == "value:AXMenuBar" { Thread.sleep(forTimeInterval: 0.9) } } }
+            let first = await scanned(context.worker)
+            if case .success(let scan) = first { check(!scan.hidden.contains(context.token), "\(mode) headings do not block window") }
+            else { check(false, "\(mode) headings scan succeeds") }
+            AXFixture.readHook = nil
+            let before = AXFixture.reads.filter { $0 == "value:AXMenuBar" }.count
+            let second = await scanned(context.worker)
+            if case .success(let scan) = second { check(!scan.hidden.contains(context.token), "\(mode) next scan updates window") }
+            else { check(false, "\(mode) next scan succeeds") }
+            check(AXFixture.reads.filter { $0 == "value:AXMenuBar" }.count == before, "\(mode) heading retry is delayed")
+            if mode == "empty" {
+                _ = menuTree(context)
+                try? await Task.sleep(nanoseconds: 3_100_000_000)
+                _ = await scanned(context.worker)
+                let populated = await scanned(context.worker)
+                if case .success(let scan) = populated {
+                    check(scan.windows.first?.headings.first?.title == "File", "headings recover after retry interval")
+                } else { check(false, "headings recover scan succeeds") }
+                context.worker.invalidateHeadings()
+                context.application.failedAttributes.insert(kAXMenuBarAttribute)
+                let invalidated = await scanned(context.worker)
+                if case .success(let scan) = invalidated {
+                    check(scan.windows.first?.headings.isEmpty == true, "failed refresh does not expose stale headings")
+                } else { check(false, "invalidated headings scan succeeds") }
+            }
+        }
+    }
+
     static func menuTree(_ context: AXTestContext) -> (AXFixtureNode, AXFixtureNode, AXFixtureNode) {
         let root = AXFixture.make()
         let heading = AXFixture.make()
@@ -744,6 +812,7 @@ private enum AXRegression {
         await AXRegression.placementFailureAndDelayCases()
         await AXRegression.buttonAndFrontmostCases()
         await AXRegression.scanCases()
+        await AXRegression.sheetAndHeadingCases()
         await AXRegression.menuCases()
         await AXRegression.menuLeafSafetyCases()
         await AXRegression.menuBatchFailureCase()

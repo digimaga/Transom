@@ -714,6 +714,23 @@ __CONTROLLER_METHODS__
               controller.workerState(token.pid)!.hidden == [token] &&
               controller.renderCount == originalRenders + 1,
               "current scan failure only marks failed and renders")
+        let (second, _) = addSecond(controller, worker: replacement,
+                                    frame: Rect(x: 600, y: 30, width: 400, height: 300))
+        let next = WindowSnapshot(token: second, appName: "New", bundleIdentifier: nil,
+                                  title: "New", frame: Rect(x: 100, y: 100, width: 400, height: 300),
+                                  focused: true, minimized: false, fullscreen: false, modal: false,
+                                  eligible: true, headings: [], observedAt: ProcessInfo.processInfo.systemUptime)
+        controller.scanFixture(token.pid)
+        replacement.pendingScan.removeFirst()(.success(ApplicationScan(instance: replacement.descriptor.instance,
+                                                                         windows: [next], hidden: [token], complete: true)))
+        let recovered = controller.workerState(token.pid)!
+        check(!recovered.failed && !recovered.scanning && recovered.snapshots.map(\.token) == [second] &&
+              recovered.hidden == [token], "same worker recovery replaces snapshots and clears failure")
+        check(recovered.snapshots.contains { $0.token == second && !recovered.hidden.contains($0.token) } &&
+              !recovered.snapshots.contains { $0.token == token && !recovered.hidden.contains($0.token) },
+              "recovered visible candidate switches to new snapshot")
+        controller.reserveFrontmost()
+        check(replacement.reserveRequests.last?.0 == second, "recovered focused candidate targets new window")
         let extra = OperationPermit()
         controller.enqueueExtra(extra)
         controller.setMenuTarget(token)

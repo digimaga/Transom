@@ -18,7 +18,7 @@ final class AXFixtureNode {
     var children: [AXUIElement] = []
     var actions: [String] = []
     var settable: Set<String> = []
-    var hasSheet = false
+    var failedAttributes: Set<String> = []
     var failBatch = false
     var failingValues: Set<String> = []
     var actionCount = 0
@@ -125,6 +125,7 @@ enum AX {
     static func value(_ element: AXUIElement, _ name: String, budget: AXBudget? = nil) throws -> CFTypeRef? {
         try budget?.check()
         AXFixture.read("value:\(name)")
+        if AXFixture.node(element).failedAttributes.contains(name) { throw TransomError.ax(AXError.cannotComplete.rawValue) }
         if name == kAXWindowsAttribute && AXFixture.listFails { throw TransomError.ax(AXError.cannotComplete.rawValue) }
         let node = AXFixture.node(element)
         if node.failingValues.contains(name) { throw TransomError.ax(AXError.cannotComplete.rawValue) }
@@ -167,17 +168,13 @@ enum AX {
     static func string(_ element: AXUIElement, _ name: String, budget: AXBudget? = nil) throws -> String? {
         try budget?.check()
         AXFixture.read("string:\(name)")
+        if AXFixture.node(element).failedAttributes.contains(name) { throw TransomError.ax(AXError.cannotComplete.rawValue) }
         return AXFixture.node(element).fields[name] as? String
     }
     static func bool(_ element: AXUIElement, _ name: String, budget: AXBudget? = nil) throws -> Bool? {
         try budget?.check()
         AXFixture.read("bool:\(name)")
         return (AXFixture.node(element).fields[name] as? NSNumber)?.boolValue
-    }
-    static func hasSheet(_ element: AXUIElement, budget: AXBudget? = nil) throws -> Bool {
-        try budget?.check()
-        AXFixture.read("hasSheet")
-        return AXFixture.node(element).hasSheet
     }
     static func settable(_ element: AXUIElement, _ name: String) -> Bool {
         AXFixture.read("settable:\(name)")
@@ -217,6 +214,7 @@ enum AX {
     static func children(_ element: AXUIElement, budget: AXBudget? = nil) throws -> [AXUIElement] {
         try budget?.check()
         AXFixture.read("children")
+        if AXFixture.node(element).failedAttributes.contains(kAXChildrenAttribute) { throw TransomError.ax(AXError.cannotComplete.rawValue) }
         return AXFixture.node(element).children
     }
     static func equal(_ first: CFTypeRef?, _ second: CFTypeRef?) -> Bool {

@@ -11,6 +11,10 @@ final class AXBudget {
     }
 }
 
+enum SheetPresence {
+    case present, absent, unknown
+}
+
 enum AX {
     static let timeout: Float = 0.16
     static func configure(_ element: AXUIElement) { AXUIElementSetMessagingTimeout(element, timeout) }
@@ -43,13 +47,19 @@ enum AX {
     static func children(_ element: AXUIElement, budget: AXBudget? = nil) throws -> [AXUIElement] {
         elements(try value(element, kAXChildrenAttribute, budget: budget))
     }
-    /// True if a sheet is attached to the window. On macOS 26 an NSAlert sheet is NOT listed in
-    /// kAXSheetsAttribute (observed: 0 entries) and only appears as an AXSheet child, so both are checked.
-    static func hasSheet(_ window: AXUIElement, budget: AXBudget? = nil) throws -> Bool {
-        if !elements(try value(window, "AXSheets", budget: budget)).isEmpty { return true }
-        for child in try children(window, budget: budget).prefix(16)
-        where try string(child, kAXRoleAttribute, budget: budget) == "AXSheet" { return true }
-        return false
+    /// NSAlert sheets may appear only as AXSheet children, not in AXSheets.
+    static func hasSheet(_ window: AXUIElement, budget: AXBudget? = nil) -> SheetPresence {
+        do {
+            if !elements(try value(window, "AXSheets", budget: budget)).isEmpty { return .present }
+            for child in try children(window, budget: budget) {
+                guard let role = try string(child, kAXRoleAttribute, budget: budget) else { return .unknown }
+                if role == "AXSheet" { return .present }
+            }
+            try budget?.check()
+            return .absent
+        } catch {
+            return .unknown
+        }
     }
     static func windowID(_ element: AXUIElement) throws -> UInt32 {
         configure(element)

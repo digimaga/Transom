@@ -216,6 +216,13 @@ def main():
             continue
         files = []
         if suite == "accessibility":
+            utilities = read("Sources/TransomApp/Accessibility/AXUtilities.swift")
+            sheet_source = declaration(utilities, "enum SheetPresence {")
+            sheet_method = declaration(utilities, "static func hasSheet(")
+            path = output / "SheetPresence.swift"
+            path.write_text("import ApplicationServices\nimport TransomCore\n" + sheet_source +
+                            "\nextension AX {\n" + sheet_method + "\n}\n")
+            files.append(path)
             for relative in ["Accessibility/AXAppWorker.swift", "Accessibility/AXMenuStore.swift", "App/RuntimeModels.swift"]:
                 source = read("Sources/TransomApp/" + relative)
                 source = isolated_ax_source(source)

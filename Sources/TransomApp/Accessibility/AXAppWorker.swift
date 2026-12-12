@@ -22,7 +22,9 @@ final class AXAppWorker {
     private var presence = PresenceTracker()
     private var headings: [MenuHeading] = []
     private var headingsReadAt: TimeInterval = 0
-    func invalidateHeadings() { headingsReadAt = 0 }
+    private var headingsRetryAt: TimeInterval = 0
+    private static let headingRetryInterval: TimeInterval = 3
+    func invalidateHeadings() { headings = []; headingsReadAt = 0; headingsRetryAt = 0 }
     var menus: [UUID: AXMenuSession] = [:]
 
     init(descriptor: ApplicationDescriptor) {
@@ -52,19 +54,18 @@ final class AXAppWorker {
             }
         }
     }
+    private static let windowNotifications = [kAXMovedNotification, kAXResizedNotification, kAXTitleChangedNotification,
+                                              kAXUIElementDestroyedNotification, kAXWindowMiniaturizedNotification,
+                                              kAXWindowDeminiaturizedNotification]
     private func observeWindow(_ element: AXUIElement) {
         guard let observer else { return }
-        for name in [kAXMovedNotification, kAXResizedNotification, kAXTitleChangedNotification,
-                     kAXUIElementDestroyedNotification, kAXWindowMiniaturizedNotification,
-                     kAXWindowDeminiaturizedNotification] {
+        for name in Self.windowNotifications {
             AXObserverAddNotification(observer, element, name as CFString, nil)
         }
     }
     private func unobserveWindow(_ element: AXUIElement) {
         guard let observer else { return }
-        for name in [kAXMovedNotification, kAXResizedNotification, kAXTitleChangedNotification,
-                     kAXUIElementDestroyedNotification, kAXWindowMiniaturizedNotification,
-                     kAXWindowDeminiaturizedNotification] {
+        for name in Self.windowNotifications {
             AXObserverRemoveNotification(observer, element, name as CFString)
         }
     }
@@ -82,8 +83,9 @@ final class AXAppWorker {
         let focused = try? AX.element(AX.value(application, kAXFocusedWindowAttribute, budget: budget))
         let focusedID = focused.flatMap { try? AX.windowID($0) }
         let now = ProcessInfo.processInfo.systemUptime
-        if headings.isEmpty || now - headingsReadAt > 15 {
-            if let fresh = try? readHeadings(budget: budget) { headings = fresh; headingsReadAt = now }
+        if headingsReadAt > 0 && now - headingsReadAt > 15 {
+            headings = []
+            headingsReadAt = 0
         }
         var seen = Set<WindowToken>()
         var hidden = Set<WindowToken>()
@@ -104,6 +106,9 @@ final class AXAppWorker {
                 let values = try AX.batch(element, attributes: attributes, budget: budget)
                 guard let position = AX.point(values[kAXPositionAttribute]),
                       let size = AX.size(values[kAXSizeAttribute]) else { complete = false; continue }
+                let sheet = !(values["AXSheets"] as? [AnyObject] ?? []).isEmpty
+                    ? SheetPresence.present : AX.hasSheet(element, budget: budget)
+                guard sheet != .unknown else { complete = false; continue }
                 let old = records[id]
                 let token: WindowToken
                 if let old, CFEqual(old.element, element) { token = old.token }
@@ -118,9 +123,6 @@ final class AXAppWorker {
                 let frame = Rect(x: Double(position.x), y: Double(position.y),
                                  width: Double(size.width), height: Double(size.height))
                 let modal = (values["AXModal"] as? NSNumber)?.boolValue ?? false
-                // AXSheets is empty for NSAlert sheets on macOS 26; also look for an AXSheet child.
-                let hasSheets = !(values["AXSheets"] as? [AnyObject] ?? []).isEmpty ||
-                    ((try? AX.hasSheet(element, budget: budget)) ?? false)
                 let standard = (values[kAXRoleAttribute] as? String) == kAXWindowRole &&
                                (values[kAXSubroleAttribute] as? String) == kAXStandardWindowSubrole
                 let snapshot = WindowSnapshot(token: token, appName: descriptor.name,
@@ -128,7 +130,7 @@ final class AXAppWorker {
                     focused: focusedID == id,
                     minimized: (values[kAXMinimizedAttribute] as? NSNumber)?.boolValue ?? false,
                     fullscreen: (values["AXFullScreen"] as? NSNumber)?.boolValue ?? false,
-                    modal: modal || hasSheets,
+                    modal: modal || sheet == .present,
                     eligible: standard && Geometry.isEligibleSize(frame),
                     headings: headings, observedAt: ProcessInfo.processInfo.systemUptime)
                 records[id] = Record(token: token, element: element, snapshot: snapshot)
@@ -147,6 +149,18 @@ final class AXAppWorker {
         hidden.formUnion(changes.hidden)
         for token in changes.removed {
             if let old = records.removeValue(forKey: token.windowID) { unobserveWindow(old.element) }
+        }
+        let headingNow = ProcessInfo.processInfo.systemUptime
+        if headingsReadAt == 0 && headingNow >= headingsRetryAt {
+            do {
+                let fresh = try readHeadings(budget: budget)
+                headings = fresh
+                if fresh.isEmpty { headingsRetryAt = ProcessInfo.processInfo.systemUptime + Self.headingRetryInterval }
+                else { headingsReadAt = ProcessInfo.processInfo.systemUptime }
+            } catch {
+                headings = []
+                headingsRetryAt = ProcessInfo.processInfo.systemUptime + Self.headingRetryInterval
+            }
         }
         menus = menus.filter { $0.value.permit.isValid() }
         return ApplicationScan(instance: descriptor.instance, windows: records.values.map(\.snapshot),
@@ -186,7 +200,7 @@ final class AXAppWorker {
             else if try AX.bool(record.element, kAXMinimizedAttribute) == true { reason = "minimized" }
             else if try AX.bool(record.element, "AXFullScreen") == true { reason = "fullscreen" }
             else if try AX.bool(record.element, "AXModal") == true { reason = "modal" }
-            else if try AX.hasSheet(record.element) { reason = "sheets" }
+            else if AX.hasSheet(record.element) != .absent { reason = "sheets" }
             else { reason = nil }
             if let reason { lastFocusMismatch = reason; throw TransomError.focusMismatch }
         } catch let error as TransomError {
@@ -289,7 +303,7 @@ final class AXAppWorker {
             guard try AX.string(record.element, kAXRoleAttribute, budget: budget) == kAXWindowRole,
                   try AX.string(record.element, kAXSubroleAttribute, budget: budget) == kAXStandardWindowSubrole,
                   try AX.bool(record.element, "AXModal", budget: budget) != true,
-                  try !AX.hasSheet(record.element, budget: budget) else { throw TransomError.focusMismatch }
+                  AX.hasSheet(record.element, budget: budget) == .absent else { throw TransomError.focusMismatch }
             guard let button = AX.element(try AX.value(record.element, attribute, budget: budget)),
                   try AX.actions(button, budget: budget).contains(kAXPressAction) else {
                 throw TransomError.unavailable(NSLocalizedString("このウィンドウにはそのボタンがありません。", comment: "Error: window doesn't have the requested button"))
