@@ -669,13 +669,17 @@ final class AppController: NSObject, NSMenuDelegate {
             }
             worker.reserve(token, expected: actual, desired: desired, permit: permit) { [weak self] result in
                 guard let self else { return }
-                guard self.reservePermit === permit, self.running, self.panels[token] != nil else {
+                guard self.reservePermit === permit else {
                     if case .failure(let error) = result, self.shouldReportSupersededPlacement(error) { self.status(error.localizedDescription) }
                     return
                 }
                 permit.cancel()
                 self.reserveTarget = nil
                 self.reservePermit = nil
+                guard self.valid(token), self.worker(for: token) === worker else {
+                    if case .failure(let error) = result, self.shouldReportSupersededPlacement(error) { self.status(error.localizedDescription) }
+                    return
+                 }
                 completion(result)
             }
         }
@@ -994,13 +998,17 @@ final class AppController: NSObject, NSMenuDelegate {
         // This menu item is the explicit authorization to move/resize this one window.
         worker.reserve(snapshot.token, expected: actual, desired: desired, permit: permit) { [weak self] result in
             guard let self else { return }
-            guard self.reservePermit === permit, self.running, self.panels[snapshot.token] != nil else {
+            guard self.reservePermit === permit else {
                 if case .failure(let error) = result, self.shouldReportSupersededPlacement(error) { self.status(error.localizedDescription) }
                 return
             }
             permit.cancel()
             self.reserveTarget = nil
             self.reservePermit = nil
+            guard self.valid(snapshot.token), self.worker(for: snapshot.token) === worker else {
+                if case .failure(let error) = result, self.shouldReportSupersededPlacement(error) { self.status(error.localizedDescription) }
+                return
+             }
             switch result {
             case .success(let applied):
                 self.statusPlacement(applied, desired: desired, success: NSLocalizedString("最前面の1枚にバー用の空間を確保しました。",

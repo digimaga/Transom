@@ -526,6 +526,16 @@ __CONTROLLER_METHODS__
               "reserveOnBar targets clicked token")
         check(WindowServer.windows[barOther.windowID]!.frame == beforeOther,
               "reserveOnBar preserves other token")
+        let (noPanel, _, noPanelToken, _) = setup(frame: nearTop)
+        noPanel.removeFixturePanel(noPanelToken)
+        let metadataBefore = noPanel.metadataRequests
+        noPanel.reserveFrontmost()
+        check(noPanel.statusMessages == ["最前面の1枚にバー用の空間を確保しました。"],
+              "frontmost reserve without panel reports success once")
+        check(noPanel.currentReservePermit() == nil && noPanel.currentReserveTarget() == nil,
+              "frontmost reserve without panel clears ownership")
+        check(noPanel.metadataRequests == metadataBefore + 1,
+              "frontmost reserve without panel requests redraw metadata")
         let (front, frontWorker, frontToken, _) = setup(frame: nearTop)
         let (frontOther, _) = addSecond(front, worker: frontWorker)
         let otherBefore = WindowServer.windows[frontOther.windowID]!.frame
