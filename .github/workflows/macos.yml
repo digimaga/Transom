@@ -1,10 +1,14 @@
 name: macOS build and portable tests
 on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
 jobs:
   macos:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4, github.com/actions/checkout tag checked 2026-12-12
+        with:
+          persist-credentials: false
       - name: Show toolchain
         run: xcrun swift --version
       - name: Build, type-check and test
@@ -14,7 +18,7 @@ jobs:
       - name: Preserve macOS app file modes
         run: ditto -c -k --sequesterRsrc --keepParent dist/Transom.app dist/Transom-dev.app.zip
       - name: Upload development app
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4, github.com/actions/upload-artifact tag checked 2026-12-12
         with:
           name: Transom-local-dev
           path: dist/Transom-dev.app.zip

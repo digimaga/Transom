@@ -59,7 +59,7 @@ The build writes `dist/Transom.app`; it does not install into `/Applications` or
 
 ### Signing and updates
 
-The build script uses a certificate named `Transom` from the keychain when available; otherwise it applies an ad-hoc signature. The script does not perform Apple notarization. No signing keys or certificates are included. Set `CODESIGN_IDENTITY` if you need a particular signing identity (`-` selects ad-hoc signing).
+The build script uses a certificate named `Transom` from the keychain when available; otherwise it applies an ad-hoc signature. The script does not perform Apple notarization. No signing keys or certificates are included. Set `CODESIGN_IDENTITY` if you need a particular signing identity (`-` selects ad-hoc signing). Set `TRANSOM_OUTPUT_DIR` to use a different output directory; the default is `dist`. If a build is interrupted, inspect the reported lock and backup before removing the lock or restoring the bundle.
 
 Quit Transom from **TR** before replacing or rebuilding the app. Signature changes can require granting Accessibility permission again. To stop using it, quit the app; disable **Launch at Login** first if you enabled it.
 

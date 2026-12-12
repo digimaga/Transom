@@ -68,6 +68,12 @@ final class LabDelegate: NSObject, NSApplicationDelegate {
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try text.string.write(to: directory.appendingPathComponent("\(name).txt"), atomically: true, encoding: .utf8)
+        } catch {
+            let alert = NSAlert(error: error)
+            alert.beginSheetModal(for: window)
+            return
+        }
+        do {
             let event = "\(ISO8601DateFormatter().string(from: Date())) SAVE window=\(name) id=\(window.windowNumber)\n"
             let url = directory.appendingPathComponent("events.log")
             if !FileManager.default.fileExists(atPath: url.path) { try Data().write(to: url) }
@@ -77,6 +83,7 @@ final class LabDelegate: NSObject, NSApplicationDelegate {
             try handle.close()
         } catch {
             let alert = NSAlert(error: error)
+            alert.messageText = "本文は保存済みですが、イベントの記録に失敗しました。"
             alert.beginSheetModal(for: window)
         }
     }
