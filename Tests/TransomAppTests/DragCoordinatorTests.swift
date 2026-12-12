@@ -1,0 +1,85 @@
+import Foundation
+import Testing
+import TransomCore
+@testable import TransomApp
+
+@MainActor private final class DelayedDragWorker: DragWorker {
+    var focusCompletion: (@MainActor (Result<Void, Error>) -> Void)?
+    var moves: [Point] = []
+    var completions: [@MainActor (Result<Rect, Error>) -> Void] = []
+    func focus(_ token: WindowToken, permit: OperationPermit,
+               completion: @escaping @MainActor (Result<Void, Error>) -> Void) {
+        focusCompletion = completion
+    }
+    func move(_ token: WindowToken, to point: Point, thorough: Bool, permit: OperationPermit,
+              completion: @escaping @MainActor (Result<Rect, Error>) -> Void) {
+        moves.append(point); completions.append(completion)
+    }
+    func finishMove() { completions.removeFirst()(.success(Rect(x: 0, y: 0, width: 300, height: 200))) }
+}
+
+@Suite @MainActor struct DragCoordinatorTests {
+    private let token = WindowToken(processInstance: UUID(), pid: 123, windowID: 1, incarnation: 1)
+    private let frame = Rect(x: 0, y: 0, width: 300, height: 200)
+    private let zero = Point(x: 0, y: 0)
+    private func begin(_ drag: DragCoordinator, _ worker: DelayedDragWorker) {
+        drag.begin(token: token, worker: worker, frame: frame, initialMouse: zero)
+    }
+    @Test func expiredFocusEndsSessionWithoutMoving() {
+        let permit = OperationPermit(lifetime: 180)
+        let drag = DragCoordinator(makePermit: { permit }, activate: { _ in true })
+        let worker = DelayedDragWorker()
+        begin(drag, worker); drag.moved(to: Point(x: 10, y: 20))
+        permit.cancel(); worker.focusCompletion?(.success(()))
+        #expect(worker.moves.isEmpty)
+        #expect(drag.target == nil)
+    }
+    @Test func targetCheckStopsExpiredSessionEvenWithoutMoreEvents() {
+        let permit = OperationPermit(lifetime: 180)
+        let drag = DragCoordinator(makePermit: { permit }, activate: { _ in true })
+        let worker = DelayedDragWorker()
+        begin(drag, worker); worker.focusCompletion?(.success(()))
+        drag.moved(to: Point(x: 1, y: 1))
+        permit.cancel()
+        #expect(drag.target == nil)
+        worker.finishMove()
+        #expect(drag.target == nil)
+        #expect(worker.moves.count == 1)
+    }
+    @Test func releaseBeforeFocusEndsSession() {
+        let drag = DragCoordinator(activate: { _ in true })
+        let worker = DelayedDragWorker()
+        begin(drag, worker); drag.ended()
+        #expect(drag.target == nil)
+        worker.focusCompletion?(.success(()))
+        #expect(drag.target == nil)
+        #expect(worker.moves.isEmpty)
+    }
+    @Test func coalescesMovesAndFinishesAfterRelease() {
+        let drag = DragCoordinator(activate: { _ in true })
+        let worker = DelayedDragWorker()
+        let first = Point(x: 1, y: 1), latest = Point(x: 3, y: 3)
+        var finished = 0
+        drag.onFinished = { _ in finished += 1 }
+        begin(drag, worker); worker.focusCompletion?(.success(()))
+        drag.moved(to: first); drag.moved(to: Point(x: 2, y: 2)); drag.moved(to: latest); drag.ended()
+        #expect(worker.moves == [first]); #expect(worker.completions.count == 1)
+        worker.finishMove()
+        #expect(worker.moves == [first, latest]); #expect(worker.completions.count == 1)
+        worker.finishMove()
+        #expect(drag.target == nil); #expect(finished == 1)
+    }
+    @Test func oldCompletionCannotAffectNewSession() {
+        let drag = DragCoordinator(activate: { _ in true })
+        let old = DelayedDragWorker(), new = DelayedDragWorker()
+        var moved = 0, finished = 0
+        drag.onMoved = { _, _ in moved += 1 }; drag.onFinished = { _ in finished += 1 }
+        begin(drag, old); old.focusCompletion?(.success(())); drag.moved(to: Point(x: 1, y: 1))
+        begin(drag, new); new.focusCompletion?(.success(())); drag.moved(to: Point(x: 2, y: 2))
+        old.finishMove()
+        #expect(drag.target == token); #expect(moved == 0); #expect(finished == 1)
+        #expect(new.completions.count == 1)
+        new.finishMove(); drag.ended()
+        #expect(moved == 1); #expect(finished == 2); #expect(drag.target == nil)
+    }
+}

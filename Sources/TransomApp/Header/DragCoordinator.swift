@@ -3,21 +3,30 @@ import OSLog
 import TransomCore
 
 @MainActor
+protocol DragWorker {
+    func focus(_ token: WindowToken, permit: OperationPermit,
+               completion: @escaping @MainActor (Result<Void, Error>) -> Void)
+    func move(_ token: WindowToken, to point: Point, thorough: Bool, permit: OperationPermit,
+              completion: @escaping @MainActor (Result<Rect, Error>) -> Void)
+}
+extension AXAppWorker: DragWorker {}
+
+@MainActor
 final class DragCoordinator {
     private final class Session {
         let id = UUID()
         let token: WindowToken
-        let worker: AXAppWorker
+        let worker: any DragWorker
         let origin: Rect
         let initialMouse: Point
-        let permit = OperationPermit(lifetime: 180)
+        let permit: OperationPermit
         var ready = false
         var released = false
         var inFlight = false
         var desired: Point?
         var lastThoroughCheck: TimeInterval = 0
-        init(token: WindowToken, worker: AXAppWorker, origin: Rect, mouse: Point) {
-            self.token = token; self.worker = worker; self.origin = origin; initialMouse = mouse
+        init(token: WindowToken, worker: any DragWorker, origin: Rect, mouse: Point, permit: OperationPermit) {
+            self.token = token; self.worker = worker; self.origin = origin; initialMouse = mouse; self.permit = permit
         }
     }
     private static let logger = Logger(subsystem: "dev.local.Transom", category: "drag")
@@ -29,9 +38,23 @@ final class DragCoordinator {
     /// The session ended (release, failure or cancellation) after at least one step was attempted.
     var onFinished: ((WindowToken) -> Void)?
     private var session: Session?
+    private let makePermit: () -> OperationPermit
+    private let activate: (WindowToken) -> Bool
+    init(makePermit: @escaping () -> OperationPermit = { OperationPermit(lifetime: 180) },
+         activate: @escaping (WindowToken) -> Bool = { token in
+             guard let app = NSRunningApplication(processIdentifier: token.pid), !app.isTerminated else { return false }
+             _ = app.activate()
+             return true
+         }) {
+        self.makePermit = makePermit
+        self.activate = activate
+    }
     /// Height of the external header; a drag keeps this much of the bar reachable on the target screen.
     var headerHeight = Geometry.headerHeight
-    var target: WindowToken? { session?.token }
+    var target: WindowToken? {
+        if let session, !session.permit.isValid() { cancel() }
+        return session?.token
+    }
 
     func cancel() {
         guard let session else { return }
@@ -39,14 +62,14 @@ final class DragCoordinator {
         self.session = nil
         if session.ready { onFinished?(session.token) }
     }
-    func begin(token: WindowToken, worker: AXAppWorker, frame: Rect, initialMouse: Point) {
+    func begin(token: WindowToken, worker: any DragWorker, frame: Rect, initialMouse: Point) {
         cancel()
-        guard let app = NSRunningApplication(processIdentifier: token.pid), !app.isTerminated else { return }
-        _ = app.activate() // best effort; the AX path in focus() and validateFocus gate the drag
-        let session = Session(token: token, worker: worker, origin: frame, mouse: initialMouse)
+        guard activate(token) else { return }
+        let session = Session(token: token, worker: worker, origin: frame, mouse: initialMouse, permit: makePermit())
         self.session = session
         worker.focus(token, permit: session.permit) { [weak self, weak session] result in
-            guard let self, let session, self.session?.id == session.id, session.permit.isValid() else { return }
+            guard let self, let session, self.session?.id == session.id else { return }
+            guard session.permit.isValid() else { self.cancel(); return }
             guard case .success = result else {
                 if case .failure(let error) = result { self.onStatus?(error.localizedDescription) }
                 self.cancel()
@@ -65,12 +88,23 @@ final class DragCoordinator {
         // Locate the physical screen first, then use its usable top edge for the header constraint.
         let point = Geometry.dragPoint(desired, mouse: mouse, fullFrames: geometry.fullFrames,
                                        visibleFrames: geometry.visibleFrames, headerHeight: headerHeight)
+        moved(to: point)
+    }
+    func moved(to point: Point) {
+        guard let session else { return }
         session.desired = point
         pump()
     }
-    func ended() { session?.released = true; pump() }
+    func ended() {
+        guard let session else { return }
+        if !session.ready { cancel(); return }
+        session.released = true
+        pump()
+    }
     private func pump() {
-        guard let session, session.ready, !session.inFlight else { return }
+        guard let session else { return }
+        guard session.permit.isValid() else { cancel(); return }
+        guard session.ready, !session.inFlight else { return }
         guard let point = session.desired else { if session.released { cancel() }; return }
         session.desired = nil
         session.inFlight = true
