@@ -1,5 +1,15 @@
 # 検証結果 — 作成環境
 
+## 候補ごとの更新・復旧の記録欄
+
+|候補SHA|署名|環境（OS・CPU等）|更新・復旧の実施／未実施と結果|
+|---|---|---|---|
+| | | | |
+
+## 2026-12-12：統合後の自動検証
+
+対象は文書更新前の統合コミット `1a643ac`。macOS 27.0.1（26A434）／arm64／Xcode 27.2（27B52）／Apple Swift 6.4.2、言語モード5。`bash scripts/verify.sh` は終了0で、Transom・TransomLabのコンパイル、Swiftテスト73件（15 suite）、回帰検証5群（accessibility 268/268、controller 141/141、menu 6/6、gesture 2/2、shell 2/2）が成功した。`LC_ALL=C LANG=C python3 scripts/check-source.py` も終了0。実GUI・実AX・WindowServerの受入、配布用ビルドと更新・復旧は未実施。
+
 ## 2026-10-26：監査の要検証項目と操作競合2件の修正
 
 環境：macOS 27.0.1（26A434）／arm64／Xcode 27.1（27A9275）／Swift 6.4（swiftlang-6.4.0.34.1）・言語モード5。比較基点は `5a8ae15c10d62ad349c9197e437154d8797be3e2`。修正分類は根本修正。10件の判断は `REVIEW.md` の同日記録を参照。

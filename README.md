@@ -53,9 +53,9 @@ If you downloaded the ZIP, open Terminal in the extracted `Transom` folder and s
 2. Allow **Transom** in **System Settings → Privacy & Security → Accessibility**, then restart Transom if the bars do not appear.
 3. Move an ordinary window down to leave about 40 points below the menu bar. The default external bar is 30 points high and needs room above the window.
 
-Alternatively, choose **TR → Reserve Bar Space on Frontmost Window**. This explicitly moves, and if needed shrinks, just that window. Transom does not rearrange windows automatically at launch. Window movement and resizing also occur when you use its drag, maximize, or restore controls.
+Alternatively, choose **TR → Reserve Bar Space on Frontmost Window**. This explicitly moves, and if needed shrinks, just that window. Transom does not rearrange windows automatically at launch. Window movement and resizing also occur when you use its drag, maximize, or restore controls. Raising the bar height can hide a bar when space is insufficient. Lowering the height can restore the bar and its right-click reserve-space control when space becomes sufficient; the TR reserve-space command also remains available.
 
-The build writes `dist/Transom.app`; it does not install into `/Applications` or enable launch at login. Use a fixed app location. If you move or rebuild it, check Accessibility permission for the copy you actually launch.
+By default the build writes `dist/Transom.app`; it does not install into `/Applications` or enable launch at login. Use a fixed app location. If you move or rebuild it, check Accessibility permission for the copy you actually launch.
 
 ### Signing and updates
 
@@ -70,7 +70,7 @@ Accessibility access lets Transom read window and menu information and perform t
 - Window titles, available document URLs, menu labels, and selection context are used in memory to identify and validate the target. Window titles can appear in the bar's tooltip.
 - Transom has no app network communication or analytics. It does not request Screen Recording or Input Monitoring, record keystrokes, disable SIP, or inject code into other apps.
 - Appearance settings, enabled state, and excluded app identifiers are stored locally in macOS preferences. Runtime logs record status, numeric window IDs, and timing; they do not include document names, document URLs, menu labels, or selected text.
-- **TR → Copy Diagnostics (No Document Names)** copies version, OS, permission/capability flags, and counts to your clipboard. Nothing is uploaded automatically. Review the contents before sharing them.
+- **TR → Copy Diagnostics (No Document Names)** copies version, OS, permission/capability flags, and counts to your clipboard. Nothing is uploaded automatically. The legacy private ordering API is detected for diagnostics only and is not used for current rendering; AppKit public relative ordering and a metadata check determine placement. Review the contents before sharing them.
 
 ## Known limitations
 
@@ -95,9 +95,9 @@ For reports, see [contributing and bug reports](CONTRIBUTING.md). Remove persona
 
 ## Verification status
 
-The latest recorded local verification, on **2026-10-23**, passed **61 tests across 13 suites**, five isolated regression groups, and both app builds on macOS 27.0.1 / Apple Silicon. The regression groups load current production code to check AX control flow, tracking, menu requests, gestures, and Bash 3.2 compatibility without live AX actions. Nine selected mutations were detected by assertions. See the [test audit ledger](docs/TEST_AUDIT.md) for scope and evidence. The apps were not launched for live GUI acceptance. Earlier records cover specific GUI scenarios on macOS 26 and 27.0.1; these results do not guarantee every app or OS.
+The latest recorded local verification, on **2026-12-12**, passed **73 tests across 15 suites**, five isolated regression groups, and compilation of both apps on macOS 27.0.1 / Apple Silicon. The regression groups load current production code to check AX control flow, tracking, menu requests, gestures, and Bash 3.2 compatibility without live AX actions. In the 2026-10-23 test audit, nine selected mutations were detected by assertions. See the [test audit ledger](docs/TEST_AUDIT.md) for scope and evidence. The apps were not launched for live GUI acceptance. Earlier records cover specific GUI scenarios on macOS 26 and 27.0.1; these results do not guarantee every app or OS.
 
-Multiple displays, Intel hardware, and a complete acceptance rerun on macOS 27 remain unverified. See the dated [validation records](docs/VALIDATION.md) and [acceptance checklist](docs/ACCEPTANCE.md) for individual results. `BUILD_STATUS.json` is the historical 2026-09-16 build snapshot, not the current compatibility summary.
+Multiple displays, Intel hardware, and a complete acceptance rerun on macOS 27 remain unverified. See the dated [validation records](docs/VALIDATION.md) and [acceptance checklist](docs/ACCEPTANCE.md) for individual results. `BUILD_STATUS.json` is the historical 2026-09-16 build snapshot, not the current compatibility summary. `MANIFEST.sha256` is a historical checksum list matching all 41 entries at `cd11c86`; do not use it to verify current artifacts.
 
 ## Development
 
