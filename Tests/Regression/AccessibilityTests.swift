@@ -495,6 +495,25 @@ private enum AXRegression {
     }
 
     @MainActor static func sheetBudgetCases() async {
+        let cached = context()
+        _ = menuTree(cached)
+        _ = await scanned(cached.worker)
+        cached.window.children = (0..<5).map { _ in AXFixture.make().reference }
+        AXFixture.readHook = { key in
+            if key == "string:AXRole" { ProcessInfo.processInfo.offset += 0.1 }
+        }
+        let cachedResult = await scanned(cached.worker)
+        if case .success(let scan) = cachedResult {
+            check(!scan.hidden.contains(cached.token) && scan.windows.contains { $0.token == cached.token },
+                  "cached headings leave full budget for a single window")
+        } else { check(false, "cached headings scan succeeds") }
+        let boundary = context()
+        ProcessInfo.processInfo.fixed = 100
+        let zeroBudget = AXBudget(seconds: 0)
+        let before = AXFixture.reads.count
+        _ = try? AX.value(boundary.application.reference, kAXWindowsAttribute, budget: zeroBudget)
+        check(AXFixture.reads.count == before, "zero budget does not start an AX query")
+        ProcessInfo.processInfo.fixed = nil
         let context = context()
         let other = AXFixture.make(windowID: 778)
         other.fields = context.window.fields
@@ -505,6 +524,7 @@ private enum AXRegression {
             if key == "string:AXRole" { ProcessInfo.processInfo.offset += 0.1 }
         }
         let result = await scanned(context.worker)
+        check(AXFixture.reads.contains("value:AXMenuBar"), "heading refresh retains time after a slow window")
         if case .success(let scan) = result {
             check(scan.hidden.contains(context.token), "slow sheet scan hides first window")
             check(scan.windows.contains { $0.token.windowID == 778 && $0.headings.first?.title == "File" },

@@ -25,6 +25,9 @@ final class AXAppWorker {
     private var headingsRetryAt: TimeInterval = 0
     private static let headingRetryInterval: TimeInterval = 3
     func invalidateHeadings() { headingsReadAt = 0; headingsRetryAt = 0 }
+    private func shouldReadHeadings(at now: TimeInterval) -> Bool {
+        (headingsReadAt == 0 || now - headingsReadAt > 15) && now >= headingsRetryAt
+    }
     var menus: [UUID: AXMenuSession] = [:]
 
     init(descriptor: ApplicationDescriptor) {
@@ -102,7 +105,8 @@ final class AXAppWorker {
                 guard let position = AX.point(values[kAXPositionAttribute]),
                       let size = AX.size(values[kAXSizeAttribute]) else { complete = false; continue }
                 let remaining = max(0, budget.deadline - ProcessInfo.processInfo.systemUptime)
-                let sheetBudget = AXBudget(seconds: remaining / Double(ordered.count - index + 1))
+                let headingSlot = shouldReadHeadings(at: ProcessInfo.processInfo.systemUptime) ? 1 : 0
+                let sheetBudget = AXBudget(seconds: remaining / Double(ordered.count - index + headingSlot))
                 let sheet = !(values["AXSheets"] as? [AnyObject] ?? []).isEmpty
                     ? SheetPresence.present : AX.hasSheet(element, budget: sheetBudget)
                 guard sheet != .unknown else { complete = false; continue }
@@ -148,7 +152,7 @@ final class AXAppWorker {
             if let old = records.removeValue(forKey: token.windowID) { unobserveWindow(old.element) }
         }
         let headingNow = ProcessInfo.processInfo.systemUptime
-        if (headingsReadAt == 0 || headingNow - headingsReadAt > 15) && headingNow >= headingsRetryAt {
+        if shouldReadHeadings(at: headingNow) {
             do {
                 let fresh = try readHeadings(budget: budget)
                 if fresh != headings {

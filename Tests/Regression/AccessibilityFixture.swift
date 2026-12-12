@@ -7,15 +7,8 @@ enum ProcessInfo {
     static let processInfo = Clock()
     final class Clock {
         var offset: TimeInterval = 0
-        var systemUptime: TimeInterval { Foundation.ProcessInfo.processInfo.systemUptime + offset }
-    }
-}
-
-final class AXBudget {
-    let deadline: TimeInterval
-    init(seconds: TimeInterval) { deadline = ProcessInfo.processInfo.systemUptime + seconds }
-    func check() throws {
-        if ProcessInfo.processInfo.systemUptime >= deadline { throw TransomError.deadline }
+        var fixed: TimeInterval?
+        var systemUptime: TimeInterval { (fixed ?? Foundation.ProcessInfo.processInfo.systemUptime) + offset }
     }
 }
 
@@ -65,6 +58,7 @@ enum AXFixture {
 
     static func reset() {
         ProcessInfo.processInfo.offset = 0
+        ProcessInfo.processInfo.fixed = nil
         nextPID = pid + 1
         nodes = []
         frontmostPID = pid

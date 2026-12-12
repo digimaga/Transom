@@ -217,12 +217,13 @@ def main():
         files = []
         if suite == "accessibility":
             utilities = read("Sources/TransomApp/Accessibility/AXUtilities.swift")
+            budget_source = declaration(utilities, "final class AXBudget {")
             sheet_source = declaration(utilities, "enum SheetPresence {")
             sheet_method = declaration(utilities, "static func hasSheet(")
             batch_type = declaration(utilities, "enum BatchValue {")
             batch_method = declaration(utilities, "static func batchValue(")
             path = output / "SheetPresence.swift"
-            path.write_text("import ApplicationServices\nimport TransomCore\n" + sheet_source +
+            path.write_text("import Foundation\nimport ApplicationServices\nimport TransomCore\n" + budget_source + "\n" + sheet_source +
                             "\nextension AX {\n" + batch_type + "\n" + batch_method + "\n" + sheet_method + "\n}\n")
             files.append(path)
             for relative in ["Accessibility/AXAppWorker.swift", "Accessibility/AXMenuStore.swift", "App/RuntimeModels.swift"]:

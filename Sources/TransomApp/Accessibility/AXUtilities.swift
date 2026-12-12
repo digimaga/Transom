@@ -7,7 +7,7 @@ final class AXBudget {
     let deadline: TimeInterval
     init(seconds: TimeInterval) { deadline = ProcessInfo.processInfo.systemUptime + seconds }
     func check() throws {
-        if ProcessInfo.processInfo.systemUptime > deadline { throw TransomError.deadline }
+        if ProcessInfo.processInfo.systemUptime >= deadline { throw TransomError.deadline }
     }
 }
 
