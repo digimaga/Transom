@@ -110,7 +110,7 @@ final class AppController: NSObject, NSMenuDelegate {
         // waiting for the metadata pass to notice, and confirm the order at the fast cadence.
         drag.onReady = { [weak self] token in
             guard let self, let panel = self.panels[token], panel.isVisible else { return }
-            self.server.order(panel, behind: token.windowID)
+            if self.server.order(panel, behind: token.windowID) == nil { panel.hide() }
             self.fastPollUntil = max(self.fastPollUntil, ProcessInfo.processInfo.systemUptime + 0.15)
             self.recordInteraction()
         }
@@ -321,7 +321,7 @@ final class AppController: NSObject, NSMenuDelegate {
         var geometry: ScreenGeometry?
         for (token, panel) in panels {
             guard panel.isVisible, let window = windows[token.windowID] else { continue }
-            guard window.pid == token.pid else {
+            guard window.pid == token.pid, window.layer == 0, window.alpha > 0 else {
                 panel.hide()
                 menus.cancel(ifTarget: token)
                 continue
@@ -387,13 +387,13 @@ final class AppController: NSObject, NSMenuDelegate {
     }
     private func render() {
         let now = ProcessInfo.processInfo.systemUptime
-        guard running, now >= quarantineUntil, let metadata, now - metadata.readAt < 2,
+        guard running, now >= quarantineUntil, let initialMetadata = metadata, now - initialMetadata.readAt < 2,
               let geometry = ScreenGeometry.current() else {
             panels.values.forEach { $0.hide() }
             return
         }
-        let byID = metadata.byID
-        var ordering = metadata.ordering
+        var currentMetadata = initialMetadata
+        var ordering = currentMetadata.ordering
         let current = NSWorkspace.shared.frontmostApplication?.processIdentifier
         lastFrontmostPID = current
         let snapshots = workers.values.flatMap(\.snapshots)
@@ -403,8 +403,8 @@ final class AppController: NSObject, NSMenuDelegate {
             let token = snapshot.token
             // While the per-frame tracker is on, its reading of this window is newer than this snapshot:
             // placing from the snapshot would pull the header back to a stale position for one frame.
-            let followed = panels[token].flatMap { $0.followedAt > metadata.readAt ? $0.targetFrame : nil }
-            guard valid(token), let target = byID[token.windowID],
+            let followed = panels[token].flatMap { $0.followedAt > currentMetadata.readAt ? $0.targetFrame : nil }
+            guard valid(token), let target = currentMetadata.byID[token.windowID],
                   // The on-screen frame must ALSO be a real window: Stage Manager strip thumbnails keep the
                   // AX frame at full size while the CG frame shrinks to ~100pt (observed on macOS 26).
                   case let frame = followed ?? target.frame,
@@ -459,7 +459,24 @@ final class AppController: NSObject, NSMenuDelegate {
                     // transaction is already being repaired drops a mouse-down queued by WindowServer.
                     if let confirmed = server.order(panel, behind: token.windowID) {
                         self.metadata = confirmed
+                        currentMetadata = confirmed
                         ordering = confirmed.ordering
+                        guard let refreshed = confirmed.byID[token.windowID],
+                              refreshed.pid == token.pid, refreshed.layer == 0, refreshed.alpha > 0,
+                              refreshed.frame == target.frame, refreshed.frame == frame,
+                              Geometry.isEligibleSize(frame),
+                              !geometry.fullFrames.contains(where: { $0.approximatelyEquals(frame, tolerance: 1) }),
+                              let refreshedScreen = Geometry.bestScreen(for: frame, visibleFrames: geometry.visibleFrames),
+                              let refreshedHeader = Geometry.externalHeader(for: frame, in: refreshedScreen, height: barHeight),
+                              refreshedHeader.approximatelyEquals(external, tolerance: 0.25),
+                              Rect(panel.frame).approximatelyEquals(Rect(desired), tolerance: 0.25),
+                              OrderingPolicy.isDirectlyBehind(headerID: panelID, targetID: token.windowID,
+                                  ownPID: ownPID, headerFrame: Geometry.panelFrame(forHeader: refreshedHeader),
+                                  frontToBack: confirmed.ordering) else {
+                            panel.hide()
+                            menus.cancel(ifTarget: token)
+                            continue
+                        }
                         panel.unsafeCount = 0
                         panel.reveal()
                     } else { panel.probe() }

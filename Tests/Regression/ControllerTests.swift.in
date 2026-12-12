@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import OSLog
 import TransomCore
 
 @MainActor final class FixtureEvent {
@@ -37,6 +38,7 @@ struct ScreenGeometry {
     static var screen = Rect(x: 0, y: 30, width: 1200, height: 800)
     let primaryHeight: Double
     let visibleFrames: [Rect]
+    var fullFrames: [Rect] { [Rect(x: 0, y: 0, width: 1200, height: 900)] }
     static func current() -> ScreenGeometry? {
         ScreenGeometry(primaryHeight: 900, visibleFrames: [screen])
     }
@@ -74,7 +76,19 @@ final class FixtureWorkspace {
     }
 }
 
+@MainActor final class FixtureHeaderView {
+    func update(_ snapshot: WindowSnapshot, icon: NSImage?, focused: Bool) {}
+}
+
 @MainActor final class HeaderPanel {
+    let headerView = FixtureHeaderView()
+    var renderedAt: TimeInterval = 0
+    var renderedFocused = false
+    var unsafeCount = 0
+    var orderRequestedAt: TimeInterval = 0
+    var alphaValue: CGFloat = 1
+    func reveal() { isVisible = true }
+    func probe() { isVisible = false }
     var isVisible = true
     var targetFrame: Rect?
     var followedAt: TimeInterval = 0
@@ -151,16 +165,27 @@ final class FixtureWorkspace {
 @MainActor final class WindowServer {
     static var windows: [UInt32: ServerWindow] = [:]
     static var describeCalls: [[UInt32]] = []
+    static var events: [String] = []
+    var confirmed: ServerSnapshot?
+    func order(_ panel: HeaderPanel, behind target: UInt32) -> ServerSnapshot? {
+        Self.flushPendingTransaction()
+        _ = Self.describe([target])
+        return confirmed
+    }
     static var flushCount = 0
-    static func reset() { windows = [:]; describeCalls = []; flushCount = 0 }
-    static func flushPendingTransaction() { flushCount += 1 }
+    static func reset() { windows = [:]; describeCalls = []; flushCount = 0; events = [] }
+    static func flushPendingTransaction() { flushCount += 1; events.append("flush") }
     static func describe(_ ids: [UInt32]) -> [ServerWindow] {
+        events.append("describe")
         describeCalls.append(ids)
         return ids.compactMap { windows[$0] }
     }
 }
 
 @MainActor final class FixtureController: NSObject {
+    let server = WindowServer()
+    let logger = Logger(subsystem: "fixture", category: "render")
+    let ownPID = Int32(ProcessInfo.processInfo.processIdentifier)
     let menus = MenuCoordinator()
     let drag = DragCoordinator()
     let tracker = FrameTracker()
@@ -175,7 +200,13 @@ __TRACKER_BINDINGS__
     }
     func status(_ message: String) { statusMessages.append(message) }
     func statusPlacement(_ applied: Rect, desired: Rect, success: String) { status(success) }
-    func render() { renderCount += 1 }
+    func render() { renderCount += 1; productionRender() }
+    func makePanel(_ token: WindowToken) -> HeaderPanel { HeaderPanel() }
+    func removePanel(_ token: WindowToken) { panels.removeValue(forKey: token) }
+    func updateStatusLine() {}
+    func confirm(_ windows: [ServerWindow]) {
+        server.confirmed = ServerSnapshot(windows: windows, readAt: ProcessInfo.processInfo.systemUptime)
+    }
     func requestMetadata() {
         metadataRequests += 1
         metadata = ServerSnapshot(windows: Array(WindowServer.windows.values),
@@ -287,6 +318,58 @@ __CONTROLLER_METHODS__
         controller.setPanel(token, panel)
         return (token, panel)
     }
+    static func renderSnapshotCases() {
+        let original = Rect(x: 100, y: 100, width: 400, height: 300)
+        let moved = Rect(x: 100, y: 40, width: 400, height: 300)
+        for name in ["moved", "pid", "layer", "alpha", "missing", "unchanged"] {
+            let (controller, _, token, panel) = setup(frame: original)
+            let target: ServerWindow? = name == "missing" ? nil : ServerWindow(
+                id: token.windowID, pid: name == "pid" ? token.pid + 1 : token.pid,
+                layer: name == "layer" ? 1 : 0, alpha: name == "alpha" ? 0 : 1,
+                frame: name == "moved" ? moved : original)
+            let header = window(UInt32(panel.windowNumber), Int32(ProcessInfo.processInfo.processIdentifier), original)
+            controller.confirm([target, header].compactMap { $0 })
+            controller.render()
+            check(panel.isVisible == (name == "unchanged"), "render revalidates after repair: \(name)")
+            check(WindowServer.events == ["flush", "describe"], "repair flushes before describe: \(name)")
+        }
+        for name in ["layer", "alpha"] {
+            let (controller, _, token, panel) = setup(frame: original)
+            let invalid = ServerWindow(id: token.windowID, pid: token.pid,
+                                       layer: name == "layer" ? 1 : 0,
+                                       alpha: name == "alpha" ? 0 : 1, frame: original)
+            controller.followFixture([token.windowID: invalid])
+            check(!panel.isVisible && panel.positionCount == 0, "follow rejects unchanged invalid \(name)")
+            let (movingController, _, movingToken, movingPanel) = setup(frame: original)
+            let invalidMoved = ServerWindow(id: movingToken.windowID, pid: movingToken.pid,
+                                            layer: name == "layer" ? 1 : 0,
+                                            alpha: name == "alpha" ? 0 : 1, frame: moved)
+            movingController.followFixture([movingToken.windowID: invalidMoved])
+            check(!movingPanel.isVisible && movingPanel.positionCount == 0, "follow rejects moved invalid \(name)")
+        }
+        let (followedController, _, followedToken, followedPanel) = setup(frame: original)
+        let followedFrame = Rect(x: 100, y: 120, width: 400, height: 300)
+        followedPanel.targetFrame = followedFrame
+        followedPanel.followedAt = ProcessInfo.processInfo.systemUptime + 1
+        let followedHeader = window(UInt32(followedPanel.windowNumber), Int32(ProcessInfo.processInfo.processIdentifier), original)
+        followedController.confirm([window(followedToken.windowID, followedToken.pid, original), followedHeader])
+        followedController.render()
+        check(!followedPanel.isVisible && followedPanel.targetFrame == followedFrame && WindowServer.describeCalls.count == 1,
+              "repair hides a frame that differs from the newer followed frame")
+        let (controller, worker, first, firstPanel) = setup(frame: original)
+        let (second, secondPanel) = addSecond(controller, worker: worker)
+        secondPanel.windowNumber += 1
+        let firstWindow = window(first.windowID, first.pid, original)
+        let secondOld = secondPanel.targetFrame!
+        let secondNew = Rect(x: secondOld.x, y: 80, width: secondOld.width, height: secondOld.height)
+        let secondWindow = window(second.windowID, second.pid, secondNew)
+        let header = window(UInt32(firstPanel.windowNumber), Int32(ProcessInfo.processInfo.processIdentifier), original)
+        let header2 = window(UInt32(secondPanel.windowNumber), Int32(ProcessInfo.processInfo.processIdentifier), secondNew)
+        controller.setMetadata([firstWindow, window(second.windowID, second.pid, secondOld)])
+        controller.confirm([firstWindow, header, secondWindow, header2])
+        controller.render()
+        check(secondPanel.targetFrame == secondNew, "second window uses confirmed snapshot")
+    }
     static func trackerCases() {
         let (controller, _, token, panel) = setup()
         let first = panel.targetFrame!
@@ -296,7 +379,7 @@ __CONTROLLER_METHODS__
         controller.interaction()
         check(controller.tracker.isRunning, "interaction starts real tracker")
         check(WindowServer.describeCalls.last == [token.windowID], "tracker reads nonempty exact ID")
-        check(WindowServer.flushCount > 0, "tracker flushes before describe")
+        check(WindowServer.events.starts(with: ["flush", "describe"]), "tracker flushes before describe")
         check(panel.targetFrame == moved && panel.positionCount == 1, "tracker reaches follow and moves panel")
         check(panel.followedAt > 0 && panel.globalHeaderFrame != nil, "follow records observed frame")
         check(controller.menus.cancelled == [token], "moved target menu cancelled")
@@ -767,6 +850,7 @@ __CONTROLLER_METHODS__
             fputs("Controller regression timed out\n", stderr)
             exit(124)
         }
+        ControllerRegression.renderSnapshotCases()
         ControllerRegression.trackerCases()
         ControllerRegression.monitorCases()
         ControllerRegression.placementCases()

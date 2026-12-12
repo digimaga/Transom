@@ -146,6 +146,7 @@ def controller_source(read):
         except ValueError as error:
             raise ValueError(f"Sources/TransomApp/App/AppController.swift: {error}") from error
     bodies = [controller_declaration("private func " + marker) for marker in methods]
+    bodies.append(controller_declaration("private func render()").replace("func render()", "func productionRender()", 1))
     bodies.append(controller_declaration("@objc private func reserveFocused()"))
     bodies = [re.sub(r"\bNSEvent\b", "FixtureEvent", body) for body in bodies]
     storage_names = ["workers", "panels", "metadata", "enabled", "trusted", "running", "sleeping",
