@@ -61,6 +61,7 @@
 - 最終の自動検証（統括が c7849b8 の直前の 99ae41d で実行）: `bash scripts/verify.sh` 終了0、Swift Testing 75件（55件/10 suite と 20件/5 suite）、回帰5群 accessibility 291/291・controller 154/154・menu 6/6・gesture 2/2・shell 2/2。`LC_ALL=C LANG=C python3 scripts/check-source.py` 終了0、`git diff --check` 成功。
 - main を 4cf14cb から c7849b8 へ早送りで取り込み、origin/main へ通常 push。`git ls-remote` で refs/heads/main が c7849b8b54e7aefdb503f73698875e6866dcb72c と一致することを確認した。
 - 差分の規模（4cf14cb..c7849b8）: 31ファイル、1726行追加・230行削除。
+- GitHub Actions（run 48946859621、head c7849b8）: macos ジョブが success。SHA 固定した actions/checkout・upload-artifact と `permissions: contents: read` の下で、ビルド・試験・成果物 Transom-local-dev（487,502 バイト）のアップロードまで通った（SEC-02・DEP-01 の CI 確認）。注記として、Node.js 20 の actions が Node.js 24 で強制実行される旨の警告が出ている（DEP-01 で次回対応とした件）。
 - 未実施: 実GUI・実AX・WindowServer の受入（docs/ACCEPTANCE.md）、build-app.sh による配布用ビルドと更新・復旧、DOC-01 の仕様確認。
 
 .worker-memo/ は .git/info/exclude で Git 管理外にした作業メモ置き場。
