@@ -35,11 +35,9 @@ private enum HeadingMismatch: Error {
     case index, title
 }
 
-private func isExecutableLeaf(_ element: AXUIElement, budget: AXBudget) throws -> Bool {
-    let children = try AX.value(element, kAXChildrenAttribute, budget: budget)
-    let popup = try AX.value(element, "AXHasPopup", budget: budget)
+private func isExecutableLeaf(children: AnyObject?, popup: AnyObject?) -> Bool {
     guard children == nil || children is [AnyObject], popup == nil || popup is NSNumber else {
-        throw TransomError.stale
+        return false
     }
     return (children as? [AnyObject] ?? []).isEmpty && !((popup as? NSNumber)?.boolValue ?? false)
 }
@@ -129,7 +127,8 @@ extension AXAppWorker {
             guard CFEqual(current, command.element),
                   try AX.bool(current, kAXEnabledAttribute, budget: budget) == true,
                   try AX.actions(current, budget: budget).contains(kAXPressAction),
-                  try isExecutableLeaf(current, budget: budget) else { throw TransomError.stale }
+                  isExecutableLeaf(children: try AX.value(current, kAXChildrenAttribute, budget: budget),
+                                   popup: try AX.value(current, "AXHasPopup", budget: budget)) else { throw TransomError.stale }
             try worker.validateWitness(session)
             // Last check immediately before dispatch. Cross-process UI actions cannot be atomic.
             guard worker.lifetime.isValid(), session.permit.commitOnce() else { throw TransomError.cancelled }
@@ -196,7 +195,7 @@ private final class AXMenuReader {
                 count += 1
                 let fields = try AX.batch(element, attributes: [kAXRoleAttribute, kAXTitleAttribute,
                     kAXEnabledAttribute, kAXMenuItemMarkCharAttribute, kAXMenuItemCmdCharAttribute,
-                    kAXMenuItemCmdModifiersAttribute], budget: budget)
+                    kAXMenuItemCmdModifiersAttribute, kAXChildrenAttribute, "AXHasPopup"], budget: budget)
                 let role = fields[kAXRoleAttribute] as? String ?? ""
                 let title = fields[kAXTitleAttribute] as? String ?? ""
                 let enabled = (fields[kAXEnabledAttribute] as? NSNumber)?.boolValue ?? false
@@ -213,7 +212,7 @@ private final class AXMenuReader {
                         ? NSLocalizedString("非対応のメニュー部品", comment: "Menu notice: unsupported menu part") : title))
                     continue
                 }
-                let isLeaf = try isExecutableLeaf(element, budget: budget)
+                let isLeaf = isExecutableLeaf(children: fields[kAXChildrenAttribute], popup: fields["AXHasPopup"])
                 let nested = readChildren(of: element, path: childPath, depth: depth + 1)
                 if truncated && nested.isEmpty { break }
                 if title.isEmpty && !enabled && nested.isEmpty {

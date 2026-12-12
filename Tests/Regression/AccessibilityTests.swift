@@ -419,6 +419,27 @@ private enum AXRegression {
         }
     }
 
+    @MainActor static func menuBatchFailureCase() async {
+        let context = context()
+        let (_, heading, failedItem) = menuTree(context)
+        failedItem.failingValues.insert(kAXChildrenAttribute)
+        let other = AXFixture.make()
+        other.fields = failedItem.fields
+        other.fields[kAXTitleAttribute] = "Other" as NSString
+        other.actions = [kAXPressAction]
+        heading.children.append(other.reference)
+        guard case .success(let menu) = await prepared(context, permit: OperationPermit()) else {
+            check(false, "batch attribute failure preparation"); return
+        }
+        check(menu.entries.count == 2, "batch attribute failure preserves siblings")
+        check(menu.entries.first?.enabled == false && menu.entries.first?.commandID == nil,
+              "batch attribute failure disables item")
+        check(menu.entries.last?.enabled == true && menu.entries.last?.commandID != nil,
+              "batch attribute failure preserves sibling command")
+        check(!AXFixture.reads.contains("value:\(kAXChildrenAttribute)") &&
+              !AXFixture.reads.contains("value:AXHasPopup"), "menu retrieval adds no leaf value reads")
+    }
+
     @MainActor static func menuBoundaryCases() async {
         for containers in [7, 8] {
             let context = context()
@@ -568,6 +589,7 @@ private enum AXRegression {
         await AXRegression.scanCases()
         await AXRegression.menuCases()
         await AXRegression.menuLeafSafetyCases()
+        await AXRegression.menuBatchFailureCase()
         await AXRegression.menuBoundaryCases()
         await AXRegression.menuDestinationCase()
         AXRegression.mainRunLoopCase()

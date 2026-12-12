@@ -132,7 +132,14 @@ enum AX {
         AXFixture.read("batch")
         let target = AXFixture.node(element)
         if target.failBatch { throw TransomError.ax(AXError.cannotComplete.rawValue) }
-        return target.fields.filter { attributes.contains($0.key) }
+        var fields = target.fields.filter { attributes.contains($0.key) }
+        if attributes.contains(kAXChildrenAttribute) {
+            fields[kAXChildrenAttribute] = target.children as NSArray
+        }
+        for name in target.failingValues where attributes.contains(name) {
+            fields[name] = NSNull()
+        }
+        return fields
     }
     static func focusedPID() throws -> Int32? {
         AXFixture.read("focusedPID")
