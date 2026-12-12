@@ -97,6 +97,7 @@ final class AXAppWorker {
             let bFocused = focused.map { CFEqual(b, $0) } ?? false
             return aFocused && !bFocused
         }
+        let readHeadingsThisScan = shouldReadHeadings(at: ProcessInfo.processInfo.systemUptime)
         for (index, element) in ordered.enumerated() {
             do {
                 try budget.check()
@@ -105,7 +106,7 @@ final class AXAppWorker {
                 guard let position = AX.point(values[kAXPositionAttribute]),
                       let size = AX.size(values[kAXSizeAttribute]) else { complete = false; continue }
                 let remaining = max(0, budget.deadline - ProcessInfo.processInfo.systemUptime)
-                let headingSlot = shouldReadHeadings(at: ProcessInfo.processInfo.systemUptime) ? 1 : 0
+                let headingSlot = readHeadingsThisScan ? 1 : 0
                 let sheetBudget = AXBudget(seconds: remaining / Double(ordered.count - index + headingSlot))
                 let sheet = !(values["AXSheets"] as? [AnyObject] ?? []).isEmpty
                     ? SheetPresence.present : AX.hasSheet(element, budget: sheetBudget)
@@ -151,8 +152,7 @@ final class AXAppWorker {
         for token in changes.removed {
             if let old = records.removeValue(forKey: token.windowID) { unobserveWindow(old.element) }
         }
-        let headingNow = ProcessInfo.processInfo.systemUptime
-        if shouldReadHeadings(at: headingNow) {
+        if readHeadingsThisScan {
             do {
                 let fresh = try readHeadings(budget: budget)
                 if fresh != headings {

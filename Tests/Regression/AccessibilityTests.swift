@@ -545,6 +545,42 @@ private enum AXRegression {
         check(failed(focusResult), "focus rejects expired sheet validation")
         check(AXFixture.reads.filter { $0 == "string:AXRole" }.count < 30, "focus sheet validation is bounded")
     }
+    @MainActor static func headingDecisionCases() async {
+        for mode in 0..<3 {
+            let c = context()
+            ProcessInfo.processInfo.fixed = 100
+            let (_, heading, _) = menuTree(c)
+            _ = await scanned(c.worker)
+            if mode == 1 {
+                ProcessInfo.processInfo.offset = 16
+                c.application.failedAttributes.insert(kAXMenuBarAttribute)
+                _ = await scanned(c.worker)
+                c.application.failedAttributes.remove(kAXMenuBarAttribute)
+                ProcessInfo.processInfo.offset += 2.8
+            } else {
+                ProcessInfo.processInfo.offset = mode == 0 ? 14.8 : 16
+            }
+            heading.fields[kAXTitleAttribute] = "Edit" as NSString
+            let other = AXFixture.make(windowID: 778)
+            other.fields = c.window.fields
+            c.application.fields[kAXWindowsAttribute] = [c.window.reference, other.reference] as NSArray
+            c.window.children = (0..<30).map { _ in AXFixture.make().reference }
+            other.children = (0..<2).map { _ in AXFixture.make().reference }
+            let before = AXFixture.reads.filter { $0 == "value:AXMenuBar" }.count
+            AXFixture.readHook = { key in
+                if key == "string:AXRole" { ProcessInfo.processInfo.offset += 0.1 }
+            }
+            let result = await scanned(c.worker)
+            if case .success(let scan) = result {
+                check(scan.windows.contains { $0.token.windowID == 778 } && !scan.hidden.contains { $0.windowID == 778 },
+                      "heading decision preserves later window mode \(mode)")
+                check(scan.windows.first { $0.token.windowID == 778 }?.headings.first?.title == (mode == 2 ? "Edit" : "File"),
+                      "heading decision preserves expected headings mode \(mode)")
+            } else { check(false, "heading decision scan succeeds mode \(mode)") }
+            let reads = AXFixture.reads.filter { $0 == "value:AXMenuBar" }.count
+            check(reads == before + (mode == 2 ? 1 : 0), "heading decision controls reads mode \(mode)")
+        }
+    }
     static func contextForBudget() -> AXTestContext {
         let result = context()
         result.window.children = (0..<30).map { _ in AXFixture.make().reference }
@@ -961,6 +997,7 @@ private enum AXRegression {
         await AXRegression.placementStoppedAfterWriteCases()
         await AXRegression.buttonAndFrontmostCases()
         await AXRegression.sheetBudgetCases()
+        await AXRegression.headingDecisionCases()
         await AXRegression.scanCases()
         await AXRegression.sheetAndHeadingCases()
         await AXRegression.menuCases()
