@@ -529,6 +529,63 @@ private enum AXRegression {
                 check(scan.windows.first?.modal == true, "sheet at position \(position) detected")
             } else { check(false, "sheet scan succeeds at \(position)") }
         }
+        do {
+            let context = context()
+            let child = AXFixture.make()
+            context.window.children = [child.reference]
+            check(AX.hasSheet(context.window.reference) == .absent, "missing child role is not a sheet")
+            let result = await scanned(context.worker)
+            if case .success(let scan) = result {
+                check(scan.windows.contains { $0.token == context.token && !$0.modal } && !scan.hidden.contains(context.token),
+                      "missing child role keeps window visible")
+            } else { check(false, "missing child role scan succeeds") }
+            child.failedAttributes.insert(kAXRoleAttribute)
+            check(AX.hasSheet(context.window.reference) == .unknown, "child role error is uncertain")
+            let failedScan = await scanned(context.worker)
+            if case .success(let scan) = failedScan {
+                check(scan.hidden.contains(context.token), "child role error hides window")
+            } else { check(false, "child role error scan succeeds") }
+        }
+        do {
+            let context = context()
+            let (_, heading, _) = menuTree(context)
+            let first = await scanned(context.worker)
+            if case .success(let scan) = first {
+                check(scan.windows.first?.headings.first?.title == "File", "first scan includes headings")
+            } else { check(false, "first heading scan succeeds") }
+            ProcessInfo.processInfo.offset += 16
+            context.application.failedAttributes.insert(kAXMenuBarAttribute)
+            let failedRefresh = await scanned(context.worker)
+            if case .success(let scan) = failedRefresh {
+                check(scan.windows.first?.headings.first?.title == "File", "expired heading survives refresh failure")
+            } else { check(false, "failed heading refresh scan succeeds") }
+            let reads = AXFixture.reads.filter { $0 == "value:AXMenuBar" }.count
+            context.application.failedAttributes.remove(kAXMenuBarAttribute)
+            heading.fields[kAXTitleAttribute] = "Edit" as NSString
+            _ = await scanned(context.worker)
+            check(AXFixture.reads.filter { $0 == "value:AXMenuBar" }.count == reads, "expired heading retry waits")
+            ProcessInfo.processInfo.offset += 3.1
+            let refreshed = await scanned(context.worker)
+            if case .success(let scan) = refreshed {
+                check(scan.windows.first?.headings.first?.title == "Edit", "refreshed heading appears in same scan")
+            } else { check(false, "heading refresh scan succeeds") }
+            context.worker.invalidateHeadings()
+            context.application.failedAttributes.insert(kAXMenuBarAttribute)
+            let invalidated = await scanned(context.worker)
+            if case .success(let scan) = invalidated {
+                check(scan.windows.first?.headings.first?.title == "Edit", "invalidated heading survives failure")
+            } else { check(false, "invalidated heading scan succeeds") }
+            context.application.failedAttributes.remove(kAXMenuBarAttribute)
+            context.application.fields.removeValue(forKey: kAXMenuBarAttribute)
+            ProcessInfo.processInfo.offset += 3.1
+            let emptied = await scanned(context.worker)
+            if case .success(let scan) = emptied {
+                check(scan.windows.first?.headings.isEmpty == true, "successful empty refresh clears headings immediately")
+            } else { check(false, "empty heading refresh scan succeeds") }
+            let emptyReads = AXFixture.reads.filter { $0 == "value:AXMenuBar" }.count
+            _ = await scanned(context.worker)
+            check(AXFixture.reads.filter { $0 == "value:AXMenuBar" }.count == emptyReads, "empty heading refresh retry waits")
+        }
         for failure in ["attribute", "budget"] {
             let context = context()
             let other = AXFixture.make(windowID: 778)
@@ -556,7 +613,7 @@ private enum AXRegression {
         for mode in ["empty", "failure", "delay"] {
             let context = context()
             if mode == "failure" { context.application.failedAttributes.insert(kAXMenuBarAttribute) }
-            if mode == "delay" { AXFixture.readHook = { if $0 == "value:AXMenuBar" { Thread.sleep(forTimeInterval: 0.9) } } }
+            if mode == "delay" { AXFixture.readHook = { if $0 == "value:AXMenuBar" { ProcessInfo.processInfo.offset += 0.9 } } }
             let first = await scanned(context.worker)
             if case .success(let scan) = first { check(!scan.hidden.contains(context.token), "\(mode) headings do not block window") }
             else { check(false, "\(mode) headings scan succeeds") }
@@ -568,8 +625,7 @@ private enum AXRegression {
             check(AXFixture.reads.filter { $0 == "value:AXMenuBar" }.count == before, "\(mode) heading retry is delayed")
             if mode == "empty" {
                 _ = menuTree(context)
-                try? await Task.sleep(nanoseconds: 3_100_000_000)
-                _ = await scanned(context.worker)
+                ProcessInfo.processInfo.offset += 3.1
                 let populated = await scanned(context.worker)
                 if case .success(let scan) = populated {
                     check(scan.windows.first?.headings.first?.title == "File", "headings recover after retry interval")
@@ -578,7 +634,7 @@ private enum AXRegression {
                 context.application.failedAttributes.insert(kAXMenuBarAttribute)
                 let invalidated = await scanned(context.worker)
                 if case .success(let scan) = invalidated {
-                    check(scan.windows.first?.headings.isEmpty == true, "failed refresh does not expose stale headings")
+                    check(scan.windows.first?.headings.first?.title == "File", "failed refresh preserves headings")
                 } else { check(false, "invalidated headings scan succeeds") }
             }
         }

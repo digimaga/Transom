@@ -3,6 +3,14 @@ import ApplicationServices
 import Foundation
 import TransomCore
 
+enum ProcessInfo {
+    static let processInfo = Clock()
+    final class Clock {
+        var offset: TimeInterval = 0
+        var systemUptime: TimeInterval { Foundation.ProcessInfo.processInfo.systemUptime + offset }
+    }
+}
+
 final class AXBudget {
     let deadline: TimeInterval
     init(seconds: TimeInterval) { deadline = ProcessInfo.processInfo.systemUptime + seconds }
@@ -55,6 +63,7 @@ enum AXFixture {
     static var flushCount = 0
 
     static func reset() {
+        ProcessInfo.processInfo.offset = 0
         nextPID = pid + 1
         nodes = []
         frontmostPID = pid

@@ -52,8 +52,7 @@ enum AX {
         do {
             if !elements(try value(window, "AXSheets", budget: budget)).isEmpty { return .present }
             for child in try children(window, budget: budget) {
-                guard let role = try string(child, kAXRoleAttribute, budget: budget) else { return .unknown }
-                if role == "AXSheet" { return .present }
+                if try string(child, kAXRoleAttribute, budget: budget) == "AXSheet" { return .present }
             }
             try budget?.check()
             return .absent

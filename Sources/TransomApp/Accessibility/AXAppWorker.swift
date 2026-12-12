@@ -24,7 +24,7 @@ final class AXAppWorker {
     private var headingsReadAt: TimeInterval = 0
     private var headingsRetryAt: TimeInterval = 0
     private static let headingRetryInterval: TimeInterval = 3
-    func invalidateHeadings() { headings = []; headingsReadAt = 0; headingsRetryAt = 0 }
+    func invalidateHeadings() { headingsReadAt = 0; headingsRetryAt = 0 }
     var menus: [UUID: AXMenuSession] = [:]
 
     init(descriptor: ApplicationDescriptor) {
@@ -82,11 +82,6 @@ final class AXAppWorker {
         let elements = AX.elements(raw)
         let focused = try? AX.element(AX.value(application, kAXFocusedWindowAttribute, budget: budget))
         let focusedID = focused.flatMap { try? AX.windowID($0) }
-        let now = ProcessInfo.processInfo.systemUptime
-        if headingsReadAt > 0 && now - headingsReadAt > 15 {
-            headings = []
-            headingsReadAt = 0
-        }
         var seen = Set<WindowToken>()
         var hidden = Set<WindowToken>()
         var complete = true
@@ -151,14 +146,28 @@ final class AXAppWorker {
             if let old = records.removeValue(forKey: token.windowID) { unobserveWindow(old.element) }
         }
         let headingNow = ProcessInfo.processInfo.systemUptime
-        if headingsReadAt == 0 && headingNow >= headingsRetryAt {
+        if (headingsReadAt == 0 || headingNow - headingsReadAt > 15) && headingNow >= headingsRetryAt {
             do {
                 let fresh = try readHeadings(budget: budget)
-                headings = fresh
-                if fresh.isEmpty { headingsRetryAt = ProcessInfo.processInfo.systemUptime + Self.headingRetryInterval }
-                else { headingsReadAt = ProcessInfo.processInfo.systemUptime }
+                if fresh != headings {
+                    headings = fresh
+                    for (id, record) in records {
+                        let old = record.snapshot
+                        let snapshot = WindowSnapshot(token: old.token, appName: old.appName,
+                            bundleIdentifier: old.bundleIdentifier, title: old.title, frame: old.frame,
+                            focused: old.focused, minimized: old.minimized, fullscreen: old.fullscreen,
+                            modal: old.modal, eligible: old.eligible, headings: fresh, observedAt: old.observedAt)
+                        records[id] = Record(token: record.token, element: record.element, snapshot: snapshot)
+                    }
+                }
+                if fresh.isEmpty {
+                    headingsReadAt = 0
+                    headingsRetryAt = ProcessInfo.processInfo.systemUptime + Self.headingRetryInterval
+                } else {
+                    headingsReadAt = ProcessInfo.processInfo.systemUptime
+                    headingsRetryAt = 0
+                }
             } catch {
-                headings = []
                 headingsRetryAt = ProcessInfo.processInfo.systemUptime + Self.headingRetryInterval
             }
         }
