@@ -30,8 +30,12 @@ if ! mkdir "$LOCK" 2>/dev/null; then
 fi
 WORK=""
 cleanup() {
-  if [[ -n "$WORK" ]]; then rm -rf "$WORK"; fi
+  local status=$?
+  if [[ -n "$WORK" ]] && ! rm -rf "$WORK"; then
+    echo "Could not remove build work directory: $WORK" >&2
+  fi
   rmdir "$LOCK" || echo "Could not remove build lock: $LOCK" >&2
+  return "$status"
 }
 trap cleanup EXIT
 if [[ -e "$BACKUP" || -L "$BACKUP" ]]; then
