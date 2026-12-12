@@ -381,7 +381,11 @@ final class AXAppWorker {
                     catch { if wroteFirst || writesSecond { throw TransomError.placementUncertain }; throw error }
                 }) { result in
                     guard case .success(let actualStep2) = result else {
-                        if case .failure(let error) = result { completion(.failure(error)) }
+                        if case .failure(let error) = result {
+                            if wroteFirst, case TransomError.cancelled = error {
+                                completion(.failure(TransomError.placementPartial))
+                            } else { completion(.failure(error)) }
+                        }
                         return
                     }
                     self.awaitPlacement(token, frame: actualStep2, tolerance: 2, permit: permit) { result in
@@ -397,7 +401,11 @@ final class AXAppWorker {
                                 throw TransomError.unavailable(NSLocalizedString("アプリが配置を補正しました。実際の配置を確認してください。", comment: "Status: app adjusted the requested placement"))
                             }
                             return actual
-                        }, completion: completion)
+                        }) { result in
+                            if case .failure(TransomError.cancelled) = result {
+                                completion(.failure(TransomError.placementUncertain))
+                            } else { completion(result) }
+                        }
                     }
                 }
             }

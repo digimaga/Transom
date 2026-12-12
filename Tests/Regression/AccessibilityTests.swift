@@ -416,6 +416,28 @@ private enum AXRegression {
         }
     }
 
+    @MainActor static func placementStoppedAfterWriteCases() async {
+        for stopAfter in [1, 2] {
+            let c = context()
+            let expected = AXFixture.frameValue
+            let desired = Rect(x: 80, y: 70, width: 800, height: 600)
+            var confirms = 0
+            AXFixture.describeHook = {
+                confirms += 1
+                if confirms == stopAfter { c.worker.stop() }
+            }
+            let result = await reserved(c, permit: OperationPermit(), expected: expected, desired: desired)
+            if stopAfter == 1 {
+                if case .failure(TransomError.placementPartial) = result { check(true, "stopped after first write partial") }
+                else { check(false, "stopped after first write partial") }
+            } else {
+                if case .failure(TransomError.placementUncertain) = result { check(true, "stopped after final write uncertain") }
+                else { check(false, "stopped after final write uncertain") }
+            }
+            check(AXFixture.writes.count == stopAfter, "stopped after write count \(stopAfter)")
+        }
+    }
+
     @MainActor static func buttonAndFrontmostCases() async {
         for selected in 0..<4 {
             let c = context()
@@ -879,6 +901,7 @@ private enum AXRegression {
         await AXRegression.quickMoveFrontmostCases()
         await AXRegression.placementCases()
         await AXRegression.placementFailureAndDelayCases()
+        await AXRegression.placementStoppedAfterWriteCases()
         await AXRegression.buttonAndFrontmostCases()
         await AXRegression.scanCases()
         await AXRegression.sheetAndHeadingCases()
