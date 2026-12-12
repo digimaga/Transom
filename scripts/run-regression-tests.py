@@ -219,9 +219,11 @@ def main():
             utilities = read("Sources/TransomApp/Accessibility/AXUtilities.swift")
             sheet_source = declaration(utilities, "enum SheetPresence {")
             sheet_method = declaration(utilities, "static func hasSheet(")
+            batch_type = declaration(utilities, "enum BatchValue {")
+            batch_method = declaration(utilities, "static func batchValue(")
             path = output / "SheetPresence.swift"
             path.write_text("import ApplicationServices\nimport TransomCore\n" + sheet_source +
-                            "\nextension AX {\n" + sheet_method + "\n}\n")
+                            "\nextension AX {\n" + batch_type + "\n" + batch_method + "\n" + sheet_method + "\n}\n")
             files.append(path)
             for relative in ["Accessibility/AXAppWorker.swift", "Accessibility/AXMenuStore.swift", "App/RuntimeModels.swift"]:
                 source = read("Sources/TransomApp/" + relative)

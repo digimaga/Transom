@@ -94,15 +94,17 @@ final class AXAppWorker {
             let bFocused = focused.map { CFEqual(b, $0) } ?? false
             return aFocused && !bFocused
         }
-        for element in ordered {
+        for (index, element) in ordered.enumerated() {
             do {
                 try budget.check()
                 let id = try AX.windowID(element)
                 let values = try AX.batch(element, attributes: attributes, budget: budget)
                 guard let position = AX.point(values[kAXPositionAttribute]),
                       let size = AX.size(values[kAXSizeAttribute]) else { complete = false; continue }
+                let remaining = max(0, budget.deadline - ProcessInfo.processInfo.systemUptime)
+                let sheetBudget = AXBudget(seconds: remaining / Double(ordered.count - index + 1))
                 let sheet = !(values["AXSheets"] as? [AnyObject] ?? []).isEmpty
-                    ? SheetPresence.present : AX.hasSheet(element, budget: budget)
+                    ? SheetPresence.present : AX.hasSheet(element, budget: sheetBudget)
                 guard sheet != .unknown else { complete = false; continue }
                 let old = records[id]
                 let token: WindowToken
@@ -194,22 +196,22 @@ final class AXAppWorker {
         return NSWorkspace.shared.frontmostApplication?.processIdentifier
     }
 
-    func validateFocus(_ token: WindowToken) throws -> Record {
+    func validateFocus(_ token: WindowToken, budget: AXBudget = AXBudget(seconds: 0.6)) throws -> Record {
         let record = try exactRecord(token)
         do {
             let reason: String?
-            let focused = AX.element(try AX.value(application, kAXFocusedWindowAttribute))
+            let focused = AX.element(try AX.value(application, kAXFocusedWindowAttribute, budget: budget))
             // The exact-window checks below stay in force regardless of how the frontmost pid was obtained.
             let focusedPID = try frontmostPID()
             if focusedPID != token.pid { reason = "frontmost-pid(observed=\(focusedPID.map(String.init) ?? "nil"))" }
             else if focused == nil || !CFEqual(focused!, record.element) { reason = "focused-window" }
             else if try AX.windowID(focused!) != token.windowID { reason = "window-id" }
-            else if try AX.string(record.element, kAXRoleAttribute) != kAXWindowRole { reason = "role" }
-            else if try AX.string(record.element, kAXSubroleAttribute) != kAXStandardWindowSubrole { reason = "subrole" }
-            else if try AX.bool(record.element, kAXMinimizedAttribute) == true { reason = "minimized" }
-            else if try AX.bool(record.element, "AXFullScreen") == true { reason = "fullscreen" }
-            else if try AX.bool(record.element, "AXModal") == true { reason = "modal" }
-            else if AX.hasSheet(record.element) != .absent { reason = "sheets" }
+            else if try AX.string(record.element, kAXRoleAttribute, budget: budget) != kAXWindowRole { reason = "role" }
+            else if try AX.string(record.element, kAXSubroleAttribute, budget: budget) != kAXStandardWindowSubrole { reason = "subrole" }
+            else if try AX.bool(record.element, kAXMinimizedAttribute, budget: budget) == true { reason = "minimized" }
+            else if try AX.bool(record.element, "AXFullScreen", budget: budget) == true { reason = "fullscreen" }
+            else if try AX.bool(record.element, "AXModal", budget: budget) == true { reason = "modal" }
+            else if AX.hasSheet(record.element, budget: budget) != .absent { reason = "sheets" }
             else { reason = nil }
             if let reason { lastFocusMismatch = reason; throw TransomError.focusMismatch }
         } catch let error as TransomError {
@@ -251,7 +253,7 @@ final class AXAppWorker {
             let deadline = ProcessInfo.processInfo.systemUptime + 0.6
             repeat {
                 guard permit.isValid(), worker.lifetime.isValid() else { throw TransomError.cancelled }
-                if (try? worker.validateFocus(token)) != nil { return }
+                if (try? worker.validateFocus(token, budget: AXBudget(seconds: max(0, deadline - ProcessInfo.processInfo.systemUptime)))) != nil { return }
                 Thread.sleep(forTimeInterval: 0.025) // worker only; bounded, no MainActor blocking
             } while ProcessInfo.processInfo.systemUptime < deadline
             // Reason code only (frontmost-pid / focused-window / subrole / ax-error(n) ...). No titles or URLs.

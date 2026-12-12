@@ -494,6 +494,43 @@ private enum AXRegression {
               "MainRunLoop completion reaches event tracking common mode")
     }
 
+    @MainActor static func sheetBudgetCases() async {
+        let context = context()
+        let other = AXFixture.make(windowID: 778)
+        other.fields = context.window.fields
+        context.application.fields[kAXWindowsAttribute] = [context.window.reference, other.reference] as NSArray
+        context.window.children = (0..<30).map { _ in AXFixture.make().reference }
+        _ = menuTree(context)
+        AXFixture.readHook = { key in
+            if key == "string:AXRole" { ProcessInfo.processInfo.offset += 0.1 }
+        }
+        let result = await scanned(context.worker)
+        if case .success(let scan) = result {
+            check(scan.hidden.contains(context.token), "slow sheet scan hides first window")
+            check(scan.windows.contains { $0.token.windowID == 778 && $0.headings.first?.title == "File" },
+                  "slow first window preserves second window and headings")
+        } else { check(false, "slow sheet scan succeeds") }
+        ProcessInfo.processInfo.offset += 3.1
+        let retry = await scanned(context.worker)
+        if case .success(let scan) = retry {
+            check(scan.hidden.contains(context.token) && scan.windows.contains {
+                $0.token.windowID == 778 && $0.headings.first?.title == "File"
+            }, "repeated slow scan preserves second window and headings")
+        } else { check(false, "repeated slow sheet scan succeeds") }
+        let focusContext = contextForBudget()
+        AXFixture.readHook = { key in
+            if key == "string:AXRole" { ProcessInfo.processInfo.offset += 0.1 }
+        }
+        let focusResult = await submitted(focusContext.worker) { try $0.validateFocus(focusContext.token) }
+        check(failed(focusResult), "focus rejects expired sheet validation")
+        check(AXFixture.reads.filter { $0 == "string:AXRole" }.count < 30, "focus sheet validation is bounded")
+    }
+    static func contextForBudget() -> AXTestContext {
+        let result = context()
+        result.window.children = (0..<30).map { _ in AXFixture.make().reference }
+        return result
+    }
+
     @MainActor static func scanCases() async {
         let context = context()
         context.worker.records.removeAll()
@@ -555,14 +592,14 @@ private enum AXRegression {
             let context = context()
             let child = AXFixture.make()
             context.window.children = [child.reference]
-            check(AX.hasSheet(context.window.reference) == .absent, "missing child role is not a sheet")
+            check(AX.hasSheet(context.window.reference, budget: AXBudget(seconds: 1)) == .absent, "missing child role is not a sheet")
             let result = await scanned(context.worker)
             if case .success(let scan) = result {
                 check(scan.windows.contains { $0.token == context.token && !$0.modal } && !scan.hidden.contains(context.token),
                       "missing child role keeps window visible")
             } else { check(false, "missing child role scan succeeds") }
             child.failedAttributes.insert(kAXRoleAttribute)
-            check(AX.hasSheet(context.window.reference) == .unknown, "child role error is uncertain")
+            check(AX.hasSheet(context.window.reference, budget: AXBudget(seconds: 1)) == .unknown, "child role error is uncertain")
             let failedScan = await scanned(context.worker)
             if case .success(let scan) = failedScan {
                 check(scan.hidden.contains(context.token), "child role error hides window")
@@ -903,6 +940,7 @@ private enum AXRegression {
         await AXRegression.placementFailureAndDelayCases()
         await AXRegression.placementStoppedAfterWriteCases()
         await AXRegression.buttonAndFrontmostCases()
+        await AXRegression.sheetBudgetCases()
         await AXRegression.scanCases()
         await AXRegression.sheetAndHeadingCases()
         await AXRegression.menuCases()

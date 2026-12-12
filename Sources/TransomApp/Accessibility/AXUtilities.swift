@@ -60,13 +60,13 @@ enum AX {
         elements(try value(element, kAXChildrenAttribute, budget: budget))
     }
     /// NSAlert sheets may appear only as AXSheet children, not in AXSheets.
-    static func hasSheet(_ window: AXUIElement, budget: AXBudget? = nil) -> SheetPresence {
+    static func hasSheet(_ window: AXUIElement, budget: AXBudget) -> SheetPresence {
         do {
             if !elements(try value(window, "AXSheets", budget: budget)).isEmpty { return .present }
             for child in try children(window, budget: budget) {
                 if try string(child, kAXRoleAttribute, budget: budget) == "AXSheet" { return .present }
             }
-            try budget?.check()
+            try budget.check()
             return .absent
         } catch {
             return .unknown

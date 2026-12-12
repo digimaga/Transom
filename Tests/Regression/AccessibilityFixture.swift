@@ -126,18 +126,6 @@ enum AXFixture {
 }
 
 enum AX {
-    enum BatchValue {
-        case value(AnyObject), missing, failure
-    }
-    static func batchValue(_ raw: AnyObject?) -> BatchValue {
-        guard let raw, CFGetTypeID(raw) != CFNullGetTypeID() else { return .missing }
-        guard CFGetTypeID(raw) == AXValueGetTypeID() else { return .value(raw) }
-        let value = unsafeBitCast(raw, to: AXValue.self)
-        guard AXValueGetType(value) == .axError else { return .value(raw) }
-        var error = AXError.success
-        guard AXValueGetValue(value, .axError, &error) else { return .failure }
-        return error == .attributeUnsupported || error == .noValue ? .missing : .failure
-    }
     static func configure(_ element: AXUIElement) {}
     static func windowID(_ element: AXUIElement) throws -> UInt32 {
         AXFixture.read("windowID")
