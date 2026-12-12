@@ -640,7 +640,7 @@ final class AppController: NSObject, NSMenuDelegate {
             guard let self else { return }
             switch result {
             case .success(let applied):
-                self.statusPlacement(applied, desired: desired, success: NSLocalizedString("バー用の空間を確保しました。",
+                self.statusReservedPlacement(applied, desired: desired, screen: screen, success: NSLocalizedString("バー用の空間を確保しました。",
                                                comment: "Status: reserved bar space on the clicked window"))
             case .failure(let error): self.status(error.localizedDescription)
             }
@@ -679,7 +679,7 @@ final class AppController: NSObject, NSMenuDelegate {
                 guard self.valid(token), self.worker(for: token) === worker else {
                     if case .failure(let error) = result, self.shouldReportSupersededPlacement(error) { self.status(error.localizedDescription) }
                     return
-                 }
+                }
                 completion(result)
             }
         }
@@ -690,6 +690,13 @@ final class AppController: NSObject, NSMenuDelegate {
         case .cancelled, .stale, .deadline: return false
         default: return true
         }
+    }
+    private func statusReservedPlacement(_ applied: Rect, desired: Rect, screen: Rect, success: String) {
+        guard Geometry.externalHeader(for: applied, in: screen, height: barHeight) != nil else {
+            status(NSLocalizedString("アプリが配置を補正しました。実際の配置を確認してください。", comment: "Status: app adjusted the requested placement"))
+            return
+        }
+        statusPlacement(applied, desired: desired, success: success)
     }
     private func statusPlacement(_ applied: Rect, desired: Rect, success: String) {
         status(applied.approximatelyEquals(desired, tolerance: 2) ? success
@@ -1008,10 +1015,10 @@ final class AppController: NSObject, NSMenuDelegate {
             guard self.valid(snapshot.token), self.worker(for: snapshot.token) === worker else {
                 if case .failure(let error) = result, self.shouldReportSupersededPlacement(error) { self.status(error.localizedDescription) }
                 return
-             }
+            }
             switch result {
             case .success(let applied):
-                self.statusPlacement(applied, desired: desired, success: NSLocalizedString("最前面の1枚にバー用の空間を確保しました。",
+                self.statusReservedPlacement(applied, desired: desired, screen: screen, success: NSLocalizedString("最前面の1枚にバー用の空間を確保しました。",
                                                comment: "Status: reserved bar space on the frontmost window"))
             case .failure(let error): self.status(error.localizedDescription)
             }

@@ -598,6 +598,16 @@ __CONTROLLER_METHODS__
     }
 
     static func placementBoundaryCases() {
+        for frontmost in [false, true] {
+            for adjusted in [false, true] {
+                let (controller, worker, token, _) = setup(frame: Rect(x: 100, y: 30, width: 400, height: 300))
+                if adjusted { worker.appliedFrame = Rect(x: 100, y: 59, width: 400, height: 300) }
+                if frontmost { controller.reserveFrontmost() } else { controller.reserveBar(token) }
+                let expected = adjusted ? "アプリが配置を補正しました。実際の配置を確認してください。"
+                    : (frontmost ? "最前面の1枚にバー用の空間を確保しました。" : "バー用の空間を確保しました。")
+                check(controller.statusMessages == [expected], "reserve status matches drawable header frontmost=\(frontmost) adjusted=\(adjusted)")
+            }
+        }
         for shortfall in [0.5, 1.0, 1.5] {
             for frontmost in [false, true] {
                 let frame = Rect(x: 100, y: 60 - shortfall, width: 400, height: 300)
