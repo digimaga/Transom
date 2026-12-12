@@ -204,6 +204,7 @@ final class AppController: NSObject, NSMenuDelegate {
         // A held mouse button may be a native move/resize of any window; a header drag moves one through AX.
         // Both keep the per-frame tracker and the fast metadata poll on, plus a short tail after release
         // so the final position (and any snap the app applies afterwards) is caught without delay.
+        drag.releaseIfExpired()
         if NSEvent.pressedMouseButtons != 0 || drag.target != nil { interactionUntil = now + 0.3 }
         let interacting = now < interactionUntil
         for (pid, state) in workers where !state.scanning {

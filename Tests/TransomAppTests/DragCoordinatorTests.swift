@@ -34,13 +34,15 @@ import TransomCore
         #expect(worker.moves.isEmpty)
         #expect(drag.target == nil)
     }
-    @Test func targetCheckStopsExpiredSessionEvenWithoutMoreEvents() {
+    @Test func explicitExpiryCheckStopsSessionEvenWithoutMoreEvents() {
         let permit = OperationPermit(lifetime: 180)
         let drag = DragCoordinator(makePermit: { permit }, activate: { _ in true })
         let worker = DelayedDragWorker()
         begin(drag, worker); worker.focusCompletion?(.success(()))
         drag.moved(to: Point(x: 1, y: 1))
         permit.cancel()
+        #expect(drag.target == token)
+        drag.releaseIfExpired()
         #expect(drag.target == nil)
         worker.finishMove()
         #expect(drag.target == nil)
@@ -53,6 +55,30 @@ import TransomCore
         #expect(drag.target == nil)
         worker.focusCompletion?(.success(()))
         #expect(drag.target == nil)
+        #expect(worker.moves.isEmpty)
+    }
+    @Test func releaseWithMovementBeforeFocusMovesToLatestPoint() {
+        let drag = DragCoordinator(activate: { _ in true })
+        let worker = DelayedDragWorker()
+        let latest = Point(x: 10, y: 20)
+        var finished = 0
+        drag.onFinished = { _ in finished += 1 }
+        begin(drag, worker)
+        drag.moved(to: Point(x: 1, y: 2)); drag.moved(to: latest); drag.ended()
+        #expect(drag.target == token)
+        worker.focusCompletion?(.success(()))
+        #expect(worker.moves == [latest])
+        worker.finishMove()
+        #expect(drag.target == nil); #expect(finished == 1)
+    }
+    @Test func expiryAfterReleaseBeforeFocusDoesNotMove() {
+        let permit = OperationPermit(lifetime: 180)
+        let drag = DragCoordinator(makePermit: { permit }, activate: { _ in true })
+        let worker = DelayedDragWorker()
+        begin(drag, worker); drag.moved(to: Point(x: 10, y: 20)); drag.ended()
+        permit.cancel(); drag.releaseIfExpired()
+        #expect(drag.target == nil)
+        worker.focusCompletion?(.success(()))
         #expect(worker.moves.isEmpty)
     }
     @Test func coalescesMovesAndFinishesAfterRelease() {

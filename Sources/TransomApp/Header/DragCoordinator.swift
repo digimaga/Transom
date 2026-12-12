@@ -51,9 +51,10 @@ final class DragCoordinator {
     }
     /// Height of the external header; a drag keeps this much of the bar reachable on the target screen.
     var headerHeight = Geometry.headerHeight
-    var target: WindowToken? {
+    var target: WindowToken? { session?.token }
+
+    func releaseIfExpired() {
         if let session, !session.permit.isValid() { cancel() }
-        return session?.token
     }
 
     func cancel() {
@@ -97,7 +98,7 @@ final class DragCoordinator {
     }
     func ended() {
         guard let session else { return }
-        if !session.ready { cancel(); return }
+        if !session.ready && session.desired == nil { cancel(); return }
         session.released = true
         pump()
     }
