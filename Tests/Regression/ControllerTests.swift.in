@@ -202,7 +202,6 @@ __TRACKER_BINDINGS__
     func statusPlacement(_ applied: Rect, desired: Rect, success: String) { status(success) }
     func render() { renderCount += 1; productionRender() }
     func makePanel(_ token: WindowToken) -> HeaderPanel { HeaderPanel() }
-    func removePanel(_ token: WindowToken) { panels.removeValue(forKey: token) }
     func updateStatusLine() {}
     func confirm(_ windows: [ServerWindow]) {
         server.confirmed = ServerSnapshot(windows: windows, readAt: ProcessInfo.processInfo.systemUptime)
