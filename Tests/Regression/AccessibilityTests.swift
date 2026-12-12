@@ -313,12 +313,17 @@ private enum AXRegression {
                 else { check(false, "write failure uncertain \(write)") }
                 check(AXFixture.writes.count == write, "no write retry \(write)")
             }
-            for read in [2, 3, 4] {
+            for read in [2, 3, 4, 5] {
                 let c = context()
                 AXFixture.failFrameAt = read
                 let result = await reserved(c, permit: OperationPermit(), expected: expected, desired: desired)
-                if case .failure(TransomError.placementPartial) = result { check(true, "read failure partial \(read)") }
-                else { check(false, "read failure partial \(read)") }
+                if read <= 3 {
+                    if case .failure(TransomError.placementPartial) = result { check(true, "read failure partial \(read)") }
+                    else { check(false, "read failure partial \(read)") }
+                } else {
+                    if case .failure(TransomError.placementUncertain) = result { check(true, "read failure uncertain \(read)") }
+                    else { check(false, "read failure uncertain \(read)") }
+                }
                 check(AXFixture.writes.count == (read <= 3 ? 1 : 2), "read failure preserves write count \(read)")
             }
             for stage in [1, 2] {
@@ -329,8 +334,13 @@ private enum AXRegression {
                     if checks == stage { AXFixture.frontmostPID = AXFixture.pid + 1 }
                 }
                 let result = await reserved(changed, permit: OperationPermit(), expected: expected, desired: desired)
-                if case .failure(TransomError.placementPartial) = result { check(true, "focus loss after write \(stage)") }
-                else { check(false, "focus loss after write \(stage)") }
+                if stage == 1 {
+                    if case .failure(TransomError.placementPartial) = result { check(true, "focus loss after write partial \(stage)") }
+                    else { check(false, "focus loss after write partial \(stage)") }
+                } else {
+                    if case .failure(TransomError.placementUncertain) = result { check(true, "focus loss after write uncertain \(stage)") }
+                    else { check(false, "focus loss after write uncertain \(stage)") }
+                }
                 check(AXFixture.writes.count == stage, "focus loss prevents further writes \(stage)")
             }
             for stage in [1, 2] {
@@ -341,10 +351,24 @@ private enum AXRegression {
                     if checks == stage { AXFixture.serverPID = AXFixture.pid + 1 }
                 }
                 let result = await reserved(changed, permit: OperationPermit(), expected: expected, desired: desired)
-                if case .failure(TransomError.placementPartial) = result { check(true, "CG failure after write \(stage)") }
-                else { check(false, "CG failure after write \(stage)") }
+                if stage == 1 {
+                    if case .failure(TransomError.placementPartial) = result { check(true, "CG failure after write partial \(stage)") }
+                    else { check(false, "CG failure after write partial \(stage)") }
+                } else {
+                    if case .failure(TransomError.placementUncertain) = result { check(true, "CG failure after write uncertain \(stage)") }
+                    else { check(false, "CG failure after write uncertain \(stage)") }
+                }
                 check(AXFixture.writes.count == stage, "CG failure prevents further writes \(stage)")
             }
+            let adjusted = context()
+            AXFixture.readHook = { key in
+                if key == "frame" && AXFixture.frameReads == 4 { AXFixture.frameValue.x += 10 }
+            }
+            let adjustedResult = await reserved(adjusted, permit: OperationPermit(), expected: expected, desired: desired)
+            if case .failure(TransomError.unavailable(let message)) = adjustedResult {
+                check(message == "アプリが配置を補正しました。実際の配置を確認してください。", "final frame mismatch retains adjustment message")
+            } else { check(false, "final frame mismatch retains adjustment message") }
+            check(AXFixture.writes.count == 2, "final frame mismatch does not retry writes")
             let c = context()
             AXFixture.frontmostPID = AXFixture.pid + 1
             let before = await reserved(c, permit: OperationPermit(), expected: expected, desired: desired)

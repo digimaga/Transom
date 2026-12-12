@@ -166,7 +166,7 @@ final class AppController: NSObject, NSMenuDelegate {
             self.lastFrontmostPID = pid
             if let target = self.menus.target, target.pid != pid { self.menus.cancel() }
             if let target = self.drag.target, target.pid != pid { self.drag.cancel() }
-            if let target = self.reserveTarget, target.pid != pid { self.reservePermit?.cancel() }
+            if let target = self.reserveTarget, target.pid != pid { self.cancelPendingPlacement() }
             if let target = self.pendingActivation?.token, target.pid != pid { self.cancelPendingActivation() }
             if let pid { self.dirtyApplications.insert(pid) }
             self.fastPollUntil = ProcessInfo.processInfo.systemUptime + 0.3
@@ -652,7 +652,7 @@ final class AppController: NSObject, NSMenuDelegate {
             worker.reserve(token, expected: actual, desired: desired, permit: permit) { [weak self] result in
                 guard let self else { return }
                 guard self.reservePermit === permit, self.running, self.panels[token] != nil else {
-                    if case .failure(let error) = result { self.status(error.localizedDescription) }
+                    if case .failure(let error) = result, self.shouldReportSupersededPlacement(error) { self.status(error.localizedDescription) }
                     return
                 }
                 permit.cancel()
@@ -660,6 +660,13 @@ final class AppController: NSObject, NSMenuDelegate {
                 self.reservePermit = nil
                 completion(result)
             }
+        }
+    }
+    private func shouldReportSupersededPlacement(_ error: Error) -> Bool {
+        guard let error = error as? TransomError else { return true }
+        switch error {
+        case .cancelled, .stale, .deadline: return false
+        default: return true
         }
     }
     private func statusPlacement(_ applied: Rect, desired: Rect, success: String) {
@@ -943,7 +950,7 @@ final class AppController: NSObject, NSMenuDelegate {
         worker.reserve(snapshot.token, expected: actual, desired: desired, permit: permit) { [weak self] result in
             guard let self else { return }
             guard self.reservePermit === permit, self.running, self.panels[snapshot.token] != nil else {
-                if case .failure(let error) = result { self.status(error.localizedDescription) }
+                if case .failure(let error) = result, self.shouldReportSupersededPlacement(error) { self.status(error.localizedDescription) }
                 return
             }
             permit.cancel()

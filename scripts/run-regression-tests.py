@@ -136,7 +136,7 @@ def controller_source(read):
     server = read("Sources/TransomApp/WindowServer/WindowServer.swift")
     methods = ["follow(", "worker(for ", "snapshot(for ", "valid(", "observeWorkspace()",
                "cancelPendingActivation()", "cancelPendingPlacement()", "activate(",
-               "pressWindowButton(", "toggleMaximize(",
+               "pressWindowButton(", "shouldReportSupersededPlacement(", "toggleMaximize(",
                "toggleVerticalMaximize(", "reserveOnBar(", "reposition(", "focusedCandidate()",
                "retire(", "removePanel(", "scan(pid:", "trackedWindowIDs()", "recordInteraction()", "transition()",
                "observeMouseInteraction()", "suspend()"]

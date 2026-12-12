@@ -355,24 +355,25 @@ final class AXAppWorker {
                         } catch { throw TransomError.placementUncertain }
                     }
                     do { return try AX.frame(record.element) }
-                    catch { if wroteFirst || writesSecond { throw TransomError.placementPartial }; throw error }
+                    catch { if wroteFirst || writesSecond { throw TransomError.placementUncertain }; throw error }
                 }) { result in
                     guard case .success(let actualStep2) = result else {
                         if case .failure(let error) = result { completion(.failure(error)) }
                         return
                     }
                     self.awaitPlacement(token, frame: actualStep2, tolerance: 2, permit: permit) { result in
-                        if case .failure = result { completion(.failure(TransomError.placementPartial)); return }
+                        if case .failure = result { completion(.failure(TransomError.placementUncertain)); return }
                         self.submit({ worker in
+                            let actual: Rect
                             do {
                                 let record = try worker.validateFocus(token)
                                 guard permit.isValid() else { throw TransomError.cancelled }
-                                let actual = try AX.frame(record.element)
-                                guard actual.approximatelyEquals(actualStep2, tolerance: 2) else {
-                                    throw TransomError.stale
-                                }
-                                return actual
-                            } catch { throw TransomError.placementPartial }
+                                actual = try AX.frame(record.element)
+                            } catch { throw TransomError.placementUncertain }
+                            guard actual.approximatelyEquals(actualStep2, tolerance: 2) else {
+                                throw TransomError.unavailable(NSLocalizedString("アプリが配置を補正しました。実際の配置を確認してください。", comment: "Status: app adjusted the requested placement"))
+                            }
+                            return actual
                         }, completion: completion)
                     }
                 }

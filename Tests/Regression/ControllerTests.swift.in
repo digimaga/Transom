@@ -480,6 +480,31 @@ __CONTROLLER_METHODS__
         }
     }
 
+    static func supersededPlacementCases() {
+        for frontmost in [false, true] {
+            for (error, expectedCount) in [(TransomError.cancelled, 0), (.stale, 0), (.deadline, 0), (.placementPartial, 1)] {
+                let (controller, worker, token, _) = setup(frame: Rect(x: 100, y: 30, width: 400, height: 300))
+                worker.deferReserve = true
+                if frontmost { controller.reserveFrontmost() } else { controller.toggleFull(token) }
+                controller.activateFixture(token)
+                worker.pendingReserve.removeFirst()(.failure(error))
+                check(controller.statusMessages.count == expectedCount, "superseded failure status frontmost=\(frontmost) error=\(error)")
+            }
+        }
+        let (controller, worker, token, _) = setup()
+        controller.observeFixtureWorkspace()
+        worker.deferReserve = true
+        controller.toggleFull(token)
+        let applied = worker.reserveRequests.last!.2
+        FixtureWorkspace.shared.postActivation(pid: token.pid + 1)
+        worker.pendingReserve.removeFirst()(.success(applied))
+        check(controller.fullHistory(token) == nil && controller.verticalHistory(token) == nil,
+              "other process activation prevents late placement history")
+        check(controller.currentReservePermit() == nil && controller.currentReserveTarget() == nil,
+              "other process activation clears placement ownership")
+        controller.removeFixtureObservers()
+    }
+
     static func placementBoundaryCases() {
         for shortfall in [0.5, 1.0, 1.5] {
             for frontmost in [false, true] {
@@ -747,6 +772,7 @@ __CONTROLLER_METHODS__
         ControllerRegression.placementCases()
         ControllerRegression.stalePlacementCases()
         ControllerRegression.removalPlacementCases()
+        ControllerRegression.supersededPlacementCases()
         ControllerRegression.placementBoundaryCases()
         ControllerRegression.completionCases()
         ControllerRegression.scanAndTransitionCases()
