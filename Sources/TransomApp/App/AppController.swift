@@ -27,6 +27,7 @@ final class AppController: NSObject, NSMenuDelegate {
     private var panels: [WindowToken: HeaderPanel] = [:]
     private var metadata: ServerSnapshot?
     private var statusItem: NSStatusItem!
+    private static let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
     private var statusLine: NSMenuItem!
     private var toggleItem: NSMenuItem!
     private var timer: Timer?
@@ -967,7 +968,7 @@ final class AppController: NSObject, NSMenuDelegate {
             : !trusted ? NSLocalizedString("権限待ち", comment: "State: awaiting accessibility permission")
             : !server.exactIdentity ? NSLocalizedString("ID取得非対応", comment: "State: exact window ID unsupported")
             : String(format: NSLocalizedString("%d/%d 枚表示", comment: "State: visible/tracked window count, e.g. 2/3 shown"), visible, tracked)
-        statusLine.title = "Transom 0.1 — \(state)"
+        statusLine.title = "Transom \(Self.appVersion) — \(state)"
         statusItem.button?.toolTip = "\(state)\n\(lastMessage)"
     }
     @objc private func toggle() {
@@ -1120,7 +1121,7 @@ final class AppController: NSObject, NSMenuDelegate {
     }
     @objc private func copyDiagnostics() {
         let info: [String: Any] = [
-            "version": "0.1.0-dev", "os": ProcessInfo.processInfo.operatingSystemVersionString,
+            "version": Self.appVersion, "os": ProcessInfo.processInfo.operatingSystemVersionString,
             "enabled": enabled, "accessibilityTrusted": trusted,
             "exactWindowIDAvailable": server.exactIdentity, "privateOrderingAvailable": server.privateOrdering,
             "privateOrderingLastCode": server.lastPrivateOrderCode, "privateOrderingLastCGError": server.lastPrivateCGError,

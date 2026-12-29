@@ -8,9 +8,9 @@ Transomは、macOSの通常ウィンドウの上に独立したタイトルバ�
 
 名前のTransomは、ドアや窓の上に付ける小窓（欄間）に由来します。
 
-**開発プレビュー版 0.1.0-dev（アプリのバージョン 0.1.0、ビルド1）・MITライセンス**
+**Transom 0.2.0（ビルド2）・MITライセンス**
 
-[Apple Silicon用のDMGをダウンロード](https://github.com/digimaga/Transom/releases/download/v0.1.0-dev/Transom-0.1.0-dev-arm64.dmg) · [ソースからビルド](#ソースから) · [検証状況](#検証状況)
+[Apple Silicon用のDMGをダウンロード](https://github.com/digimaga/Transom/releases/download/v0.2.0/Transom-0.2.0-arm64.dmg) · [ソースからビルド](#ソースから) · [検証状況](#検証状況)
 
 DMG版はApple Silicon搭載のMac（macOS 14以降）向けです。アプリはアドホック署名で、Developer ID署名とAppleの公証はありません。macOSが起動をブロックする場合があります。
 

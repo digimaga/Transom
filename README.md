@@ -8,9 +8,9 @@ Transom is a menu-bar app that adds a separate title bar above ordinary macOS wi
 
 The name comes from the small window above a door or window: a *transom*.
 
-**Development preview 0.1.0-dev (app version 0.1.0, build 1) · MIT license**
+**Transom 0.2.0 (build 2) · MIT license**
 
-[Download for Apple Silicon (DMG)](https://github.com/digimaga/Transom/releases/download/v0.1.0-dev/Transom-0.1.0-dev-arm64.dmg) · [Build from source](#from-source) · [Verification status](#verification-status)
+[Download for Apple Silicon (DMG)](https://github.com/digimaga/Transom/releases/download/v0.2.0/Transom-0.2.0-arm64.dmg) · [Build from source](#from-source) · [Verification status](#verification-status)
 
 The DMG is for Apple Silicon Macs running macOS 14 or later. The app has an ad hoc signature and no Developer ID signature or Apple notarization. macOS may block it from opening.
 
