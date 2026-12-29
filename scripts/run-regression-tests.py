@@ -35,7 +35,7 @@ def isolated_ax_source(source):
         source = re.sub(r"\b" + api + r"\s*\(", "AXFixture.forbiddenObserverCall(", source)
     calls = set(re.findall(r"\b(AX[A-Za-z0-9_]+)\s*\(", source))
     permitted = {"AXUIElementCreateApplication", "AXBudget", "AXMenuReader", "AXMenuSession",
-                 "AXContextWitness", "AXPathStep", "AXCommandReference"}
+                 "AXContextWitness", "AXPathStep", "AXCommandReference", "AXMenuCursor"}
     unexpected = calls - permitted
     if unexpected:
         raise ValueError(f"Unisolated AX API or unknown constructor: {sorted(unexpected)}")
@@ -117,7 +117,7 @@ else:
     print(result, end="", flush=True)
 
 
-EXPECTED_CASES = {"menu": 6, "gesture": 2, "shell": 2}
+EXPECTED_CASES = {"menu": 12, "gesture": 2, "shell": 2}
 
 
 def check_result(suite, result):
@@ -222,9 +222,11 @@ def main():
             sheet_method = declaration(utilities, "static func hasSheet(")
             batch_type = declaration(utilities, "enum BatchValue {")
             batch_method = declaration(utilities, "static func batchValue(")
+            menu_children = declaration(utilities, "static func menuChildren(")
             path = output / "SheetPresence.swift"
             path.write_text("import Foundation\nimport ApplicationServices\nimport TransomCore\n" + budget_source + "\n" + sheet_source +
-                            "\nextension AX {\n" + batch_type + "\n" + batch_method + "\n" + sheet_method + "\n}\n")
+                            "\nextension AX {\n" + batch_type + "\n" + batch_method + "\n" + sheet_method
+                            + "\n" + menu_children + "\n}\n")
             files.append(path)
             for relative in ["Accessibility/AXAppWorker.swift", "Accessibility/AXMenuStore.swift", "App/RuntimeModels.swift"]:
                 source = read("Sources/TransomApp/" + relative)
@@ -248,7 +250,7 @@ def main():
         else:
             path = output / "Menu.swift"
             source = read("Sources/TransomApp/Menu/MenuCoordinator.swift")
-            for name in ["NSMenuItem", "NSMenu", "NSRunningApplication", "NSWorkspace"]:
+            for name in ["NSMenuItem", "NSMenu", "NSMenuDelegate", "NSRunningApplication", "NSWorkspace"]:
                 source = re.sub(r"\b" + name + r"\b", "Fixture" + name.removeprefix("NS"), source)
             path.write_text(source + "\n" + (ROOT / "Tests/Regression/MenuTests.swift").read_text(encoding="utf-8"), encoding="utf-8")
             files = [path]

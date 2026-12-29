@@ -17,6 +17,9 @@ final class AXFixtureNode {
     var windowID: UInt32?
     var fields: [String: AnyObject] = [:]
     var children: [AXUIElement] = []
+    var childListReads = 0
+    var childCountReads = 0
+    var batchReads = 0
     var actions: [String] = []
     var settable: Set<String> = []
     var failedAttributes: Set<String> = []
@@ -133,7 +136,10 @@ enum AX {
         if name == kAXWindowsAttribute && AXFixture.listFails { throw TransomError.ax(AXError.cannotComplete.rawValue) }
         let node = AXFixture.node(element)
         if node.failingValues.contains(name) { throw TransomError.ax(AXError.cannotComplete.rawValue) }
-        if name == kAXChildrenAttribute { return node.children as NSArray }
+        if name == kAXChildrenAttribute {
+            node.childListReads += 1
+            return node.fields[name] ?? (node.children as NSArray)
+        }
         return node.fields[name]
     }
     static func element(_ value: CFTypeRef?) -> AXUIElement? {
@@ -154,6 +160,7 @@ enum AX {
         try budget.check()
         AXFixture.read("batch")
         let target = AXFixture.node(element)
+        target.batchReads += 1
         if target.failBatch { throw TransomError.ax(AXError.cannotComplete.rawValue) }
         func errorValue(_ error: AXError) -> AnyObject {
             var error = error
@@ -161,12 +168,27 @@ enum AX {
         }
         var fields: [String: AnyObject] = [:]
         for name in attributes {
+            if name == kAXChildrenAttribute { target.childListReads += 1 }
             if let override = target.batchOverrides[name] { fields[name] = override }
             else if target.failingValues.contains(name) { fields[name] = errorValue(.cannotComplete) }
             else if name == kAXChildrenAttribute { fields[name] = target.children as NSArray }
             else { fields[name] = target.fields[name] ?? errorValue(.attributeUnsupported) }
         }
         return fields
+    }
+    static func menuChildCount(_ element: AXUIElement, budget: AXBudget) throws -> Int {
+        try budget.check()
+        AXFixture.read("menuChildCount")
+        let node = AXFixture.node(element)
+        node.childCountReads += 1
+        if node.failingValues.contains(kAXChildrenAttribute) {
+            throw TransomError.ax(AXError.cannotComplete.rawValue)
+        }
+        if let raw = node.fields[kAXChildrenAttribute] {
+            guard let array = raw as? [AnyObject] else { throw TransomError.ax(AXError.illegalArgument.rawValue) }
+            return array.count
+        }
+        return node.children.count
     }
     static func focusedPID() throws -> Int32? {
         AXFixture.read("focusedPID")

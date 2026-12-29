@@ -96,10 +96,17 @@ private enum AXRegression {
             worker.scan { continuation.resume(returning: $0) }
         }
     }
-    @MainActor static func prepared(_ context: AXTestContext, permit: OperationPermit) async -> Result<PreparedMenu, Error> {
+    @MainActor static func prepared(_ context: AXTestContext, permit: OperationPermit,
+                                    headings: [MenuHeading] = [MenuHeading(index: 0, title: "File")]) async -> Result<PreparedMenu, Error> {
         await withCheckedContinuation { continuation in
-            context.worker.prepareMenu(for: context.token, headings: [MenuHeading(index: 0, title: "File")],
+            context.worker.prepareMenu(for: context.token, headings: headings,
                                        permit: permit) { continuation.resume(returning: $0) }
+        }
+    }
+    @MainActor static func loaded(_ context: AXTestContext, menu: PreparedMenu,
+                                  id: UUID) async -> Result<[MenuEntry], Error> {
+        await withCheckedContinuation { continuation in
+            context.worker.loadSubmenu(sessionID: menu.sessionID, submenuID: id) { continuation.resume(returning: $0) }
         }
     }
     @MainActor static func executed(_ context: AXTestContext, sessionID: UUID,
@@ -795,17 +802,21 @@ private enum AXRegression {
     static func menuTree(_ context: AXTestContext) -> (AXFixtureNode, AXFixtureNode, AXFixtureNode) {
         let root = AXFixture.make()
         let heading = AXFixture.make()
-        let item = AXFixture.make()
+        let item = menuItem("Save")
         context.application.fields[kAXMenuBarAttribute] = root.reference
         root.children = [heading.reference]
         heading.fields[kAXTitleAttribute] = "File" as NSString
         heading.fields[kAXRoleAttribute] = kAXMenuBarItemRole as NSString
         heading.children = [item.reference]
-        item.fields[kAXTitleAttribute] = "Save" as NSString
+        return (root, heading, item)
+    }
+    static func menuItem(_ title: String, id: UInt32? = nil) -> AXFixtureNode {
+        let item = AXFixture.make(windowID: id)
+        item.fields[kAXTitleAttribute] = title as NSString
         item.fields[kAXRoleAttribute] = kAXMenuItemRole as NSString
         item.fields[kAXEnabledAttribute] = NSNumber(value: true)
         item.actions = [kAXPressAction]
-        return (root, heading, item)
+        return item
     }
     @MainActor static func menuLeafSafetyCases() async {
         let variants: [(String, (AXFixtureNode) -> Void)] = [
@@ -853,7 +864,7 @@ private enum AXRegression {
     @MainActor static func menuBatchMissingCase() async {
         let c = context()
         let (_, _, item) = menuTree(c)
-        item.batchOverrides[kAXChildrenAttribute] = NSNull()
+        item.batchOverrides["AXHasPopup"] = NSNull()
         guard case .success(let menu) = await prepared(c, permit: OperationPermit()),
               let command = menu.entries.first?.commandID else {
             check(false, "unsupported popup and absent children register command"); return
@@ -880,7 +891,7 @@ private enum AXRegression {
               "batch attribute failure disables item")
         check(menu.entries.last?.enabled == true && menu.entries.last?.commandID != nil,
               "batch attribute failure preserves sibling command")
-        check(!AXFixture.reads.contains("value:\(kAXChildrenAttribute)") &&
+        check(failedItem.childListReads == 0 && other.childListReads == 0 &&
               !AXFixture.reads.contains("value:AXHasPopup"), "menu retrieval adds no leaf value reads")
     }
 
@@ -900,25 +911,209 @@ private enum AXRegression {
                 check(menu.truncated == (containers == 8), "depth \(containers + 1) truncation")
                 check(context.worker.menus[menu.sessionID]?.commands.count == (containers == 7 ? 1 : 0),
                       "depth \(containers + 1) command count")
-                if containers == 8 { check(menu.entries.last?.title.contains("上限") == true, "depth limit notice") }
+                if containers == 8 {
+                    check(menu.entries.last?.enabled == false && menu.entries.last?.submenuID == nil,
+                          "overdeep transparent containers stop without a continuation")
+                }
             } else { check(false, "depth preparation \(containers + 1)") }
         }
-        for total in [499, 500, 501] {
+        for total in [499, 500, 501, 1005] {
             let context = context()
-            let (_, heading, item) = menuTree(context)
-            var children = [item.reference]
-            for _ in 1..<total {
-                let other = AXFixture.make()
-                other.fields = item.fields
-                other.actions = item.actions
-                children.append(other.reference)
+            let (_, heading, _) = menuTree(context)
+            let items = (0..<total).map { menuItem("Item \($0)", id: UInt32($0 + 1000)) }
+            heading.children = items.map(\.reference)
+            guard case .success(let menu) = await prepared(context, permit: OperationPermit()) else {
+                check(false, "count preparation \(total)"); continue
             }
-            heading.children = children
-            if case .success(let menu) = await prepared(context, permit: OperationPermit()) {
-                check(menu.truncated == (total >= 500), "count \(total) truncation")
-                check(context.worker.menus[menu.sessionID]?.commands.count == min(total, 499), "count \(total) registered leaves")
-                if total >= 500 { check(menu.entries.last?.title.contains("上限") == true, "count \(total) notice") }
-            } else { check(false, "count preparation \(total)") }
+            check(!menu.truncated && menu.entries.filter { $0.commandID != nil }.count == min(total, 500),
+                  "count \(total) first page reaches the boundary")
+            check(items[min(total - 1, 500)].batchReads == (total > 500 ? 0 : 1),
+                  "count \(total) only requested page is read")
+            var page = menu.entries
+            var titles: [String] = []
+            while let more = page.last?.submenuID, titles.count < total {
+                check(page.last?.title == "続きを表示", "count \(total) continuation label")
+                titles += page.dropLast().map(\.title)
+                guard case .success(let next) = await loaded(context, menu: menu, id: more) else {
+                    check(false, "count \(total) continuation load"); break
+                }
+                page = next
+            }
+            titles += page.map(\.title)
+            check(titles == (0..<total).map { "Item \($0)" }, "count \(total) no missing or duplicate items")
+            guard let last = page.last?.commandID else { check(false, "count \(total) last command"); continue }
+            let result = await executed(context, sessionID: menu.sessionID, commandID: last)
+            check(succeeded(result) && AXFixture.writes == ["action:\(total + 999):AXPress"],
+                  "count \(total) last item executes once at its exact index")
+        }
+    }
+
+    @MainActor static func lazyMenuCase() async {
+        let c = context()
+        let (_, heading, _) = menuTree(c)
+        let folder = menuItem("Folder")
+        let prefix = (1...15).map { menuItem("Before \($0)") }
+        let suffix = (1...20).map { menuItem("After \($0)") }
+        heading.children = (prefix + [folder] + suffix).map(\.reference)
+
+        let deepFolders = (1...10).map { menuItem("Deep \($0)") }
+        let unopened = menuItem("Unopened")
+        unopened.children = (1...501).map { menuItem("Hidden \($0)").reference }
+        let leaf = menuItem("Last bookmark", id: 3400)
+        folder.children = [deepFolders[0].reference, unopened.reference]
+        for (parent, child) in zip(deepFolders, deepFolders.dropFirst() + [leaf]) {
+            parent.children = [child.reference]
+        }
+        guard case .success(let menu) = await prepared(c, permit: OperationPermit()), menu.entries.count > 15,
+              let folderID = menu.entries[15].submenuID else {
+            check(false, "folder is available on first page"); return
+        }
+        check(menu.entries.map(\.title) == (prefix + [folder] + suffix).map { $0.fields[kAXTitleAttribute] as? String ?? "" },
+              "large closed folder does not hide its following siblings")
+        check(menu.entries[15].commandID == nil && menu.entries[15].children.isEmpty,
+              "folder has only a lazy submenu identifier")
+        check(folder.childCountReads == 1 && folder.childListReads == 0 &&
+              deepFolders[0].batchReads == 0 && unopened.batchReads == 0, "closed folder content is unread")
+        let folderCommand = await executed(c, sessionID: menu.sessionID, commandID: folderID)
+        check(failed(folderCommand) && actions() == 0, "folder identifier cannot dispatch AXPress")
+
+        var current = folderID
+        for depth in 0..<deepFolders.count {
+            guard case .success(let entries) = await loaded(c, menu: menu, id: current),
+                  let next = entries.first?.submenuID else {
+                check(false, "loads only requested folder at depth \(depth)"); return
+            }
+            check(deepFolders[depth].batchReads == 1 && deepFolders[depth].childListReads == 0,
+                  "next closed folder at depth \(depth) has no list read")
+            current = next
+        }
+        check(unopened.childListReads == 0, "unopened sibling still has no child list read")
+        guard case .success(let entries) = await loaded(c, menu: menu, id: current),
+              let id = entries.first?.commandID else {
+            check(false, "deep bookmark loads"); return
+        }
+        let result = await executed(c, sessionID: menu.sessionID, commandID: id)
+        check(succeeded(result) && AXFixture.writes == ["action:3400:AXPress"], "deep bookmark executes exactly once")
+    }
+
+    @MainActor static func lazyHeadingsCase() async {
+        let c = context()
+        let (root, heading, item) = menuTree(c)
+        let second = AXFixture.make()
+        second.fields[kAXTitleAttribute] = "Edit" as NSString
+        second.fields[kAXRoleAttribute] = kAXMenuBarItemRole as NSString
+        let secondItem = menuItem("Copy")
+        second.children = [secondItem.reference]
+        root.children.append(second.reference)
+        let headings = [MenuHeading(index: 0, title: "File"), MenuHeading(index: 1, title: "Edit")]
+        guard case .success(let menu) = await prepared(c, permit: OperationPermit(), headings: headings),
+              let secondID = menu.entries.last?.submenuID else {
+            check(false, "overflow headings prepare"); return
+        }
+        check(menu.entries.count == 2 && menu.entries.allSatisfy { $0.submenuID != nil && $0.commandID == nil },
+              "multiple headings have lazy submenu identifiers")
+        check(heading.childListReads == 0 && second.childListReads == 0, "closed headings are unread")
+        let result = await loaded(c, menu: menu, id: secondID)
+        check((try? result.get().first?.title) == "Copy" && secondItem.batchReads == 1 && item.batchReads == 0,
+              "opening one heading leaves other headings unread")
+    }
+
+    @MainActor static func menuDeadlineCases() async {
+        for mode in ["continued", "same-named replacement", "no progress", "AX error"] {
+            let c = context()
+            let (_, heading, first) = menuTree(c)
+            let container = AXFixture.make()
+            container.fields[kAXRoleAttribute] = kAXMenuRole as NSString
+            let inner = menuItem("Inner")
+            let pending = menuItem("Pending", id: 3300)
+            let last = menuItem("Last", id: 3301)
+            container.children = [inner.reference, pending.reference]
+            heading.children = [first.reference, container.reference, last.reference]
+            if mode == "AX error" { pending.failBatch = true }
+            else {
+                var batches = 0
+                AXFixture.readHook = { key in
+                    guard key == "batch" else { return }
+                    batches += 1
+                    if batches == (mode == "no progress" ? 1 : 4) {
+                        ProcessInfo.processInfo.offset += 1.3
+                        AXFixture.readHook = nil
+                    }
+                }
+            }
+            guard case .success(let menu) = await prepared(c, permit: OperationPermit()) else {
+                check(false, "interrupted menu prepares a response for \(mode)"); continue
+            }
+            if mode == "no progress" || mode == "AX error" {
+                let expected = mode == "no progress" ? [] : ["Save", "Inner"]
+                check(menu.truncated && menu.entries.dropLast().map(\.title) == expected &&
+                      menu.entries.last?.submenuID == nil && menu.entries.last?.enabled == false,
+                      "terminal interruption keeps prior entries without continuation for \(mode)")
+                continue
+            }
+            check(!menu.truncated && menu.entries.dropLast().map(\.title) == ["Save", "Inner"],
+                  "deadline preserves the retrieved prefix for \(mode)")
+            guard let id = menu.entries.last?.submenuID else { check(false, "deadline continuation for \(mode)"); continue }
+            if mode == "same-named replacement" {
+                container.children[1] = menuItem("Pending", id: 3302).reference
+                let result = await loaded(c, menu: menu, id: id)
+                check(failed(result) && actions() == 0, "continuation rejects same-named replacement at its cursor")
+                continue
+            }
+            guard case .success(let entries) = await loaded(c, menu: menu, id: id),
+                  let command = entries.last?.commandID else {
+                check(false, "deadline continuation opens"); continue
+            }
+            check(entries.map(\.title) == ["Pending", "Last"], "continuation resumes inside a container then visits later siblings")
+            let result = await executed(c, sessionID: menu.sessionID, commandID: command)
+            check(succeeded(result) && AXFixture.writes == ["action:3301:AXPress"], "resumed sibling uses its actual path")
+        }
+    }
+
+    @MainActor static func submenuSafetyCases() async {
+        for mode in ["same-named folder", "selection", "window generation", "cancel during read", "stop during read", "empty popup"] {
+            let c = context()
+            let (_, heading, folder) = menuTree(c)
+            let leaf = menuItem("Child", id: 3303)
+            folder.fields["AXHasPopup"] = NSNumber(value: true)
+            if mode != "empty popup" { folder.children = [leaf.reference] }
+            let permit = OperationPermit()
+            guard case .success(let menu) = await prepared(c, permit: permit), let id = menu.entries.first?.submenuID else {
+                check(false, "popup folder preparation for \(mode)"); continue
+            }
+            switch mode {
+            case "same-named folder":
+                let replacement = menuItem("Save")
+                replacement.children = [leaf.reference]
+                heading.children[0] = replacement.reference
+            case "selection":
+                AXFixture.readHook = { key in
+                    guard key == "batch" else { return }
+                    c.window.fields[kAXSelectedTextRangeAttribute] = NSValue(range: NSRange(location: 2, length: 1))
+                }
+            case "window generation":
+                let record = c.worker.records[c.token.windowID]!
+                let replacement = WindowToken(processInstance: c.token.processInstance, pid: c.token.pid,
+                                              windowID: c.token.windowID, incarnation: c.token.incarnation + 1)
+                c.worker.records[c.token.windowID] = AXAppWorker.Record(token: replacement, element: record.element,
+                                                                        snapshot: record.snapshot)
+            case "cancel during read", "stop during read":
+                AXFixture.readHook = { key in
+                    guard key == "batch" else { return }
+                    if mode == "cancel during read" { permit.cancel() }
+                    else { c.worker.stop() }
+                }
+            default: break
+            }
+            let result = await loaded(c, menu: menu, id: id)
+            if mode == "empty popup", case .success(let entries) = result {
+                check(entries.count == 1 && entries.first?.enabled == false && entries.first?.submenuID == nil,
+                      "an empty popup stays non-executable and shows a notice")
+            } else {
+                check(failed(result) && mode != "empty popup", "submenu read rejects \(mode)")
+            }
+            check(c.worker.menus[menu.sessionID]?.commands.isEmpty == true && actions() == 0,
+                  "submenu read registers no commands or AXPress for \(mode)")
         }
     }
 
@@ -1043,6 +1238,10 @@ private enum AXRegression {
         await AXRegression.menuBatchMissingCase()
         await AXRegression.menuBatchFailureCase()
         await AXRegression.menuBoundaryCases()
+        await AXRegression.lazyMenuCase()
+        await AXRegression.lazyHeadingsCase()
+        await AXRegression.menuDeadlineCases()
+        await AXRegression.submenuSafetyCases()
         await AXRegression.menuDestinationCase()
         AXRegression.mainRunLoopCase()
         print("RESULT accessibility passed=\(AXRegression.count - AXRegression.failures.count) total=\(AXRegression.count)")

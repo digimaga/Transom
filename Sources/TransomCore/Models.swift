@@ -61,6 +61,8 @@ public struct MenuHeading: Hashable, Sendable {
 
 public struct MenuEntry: Sendable {
     public let commandID: UUID?
+    /// A folder or continuation in this menu session. It can be opened, never executed.
+    public let submenuID: UUID?
     public let title: String
     public let enabled: Bool
     public let mark: String
@@ -69,10 +71,10 @@ public struct MenuEntry: Sendable {
     public let children: [MenuEntry]
     public init(commandID: UUID? = nil, title: String, enabled: Bool = false,
                 mark: String = "", shortcut: String = "", isSeparator: Bool = false,
-                children: [MenuEntry] = []) {
+                children: [MenuEntry] = [], submenuID: UUID? = nil) {
         self.commandID = commandID; self.title = title; self.enabled = enabled
         self.mark = mark; self.shortcut = shortcut; self.isSeparator = isSeparator
-        self.children = children
+        self.children = children; self.submenuID = submenuID
     }
     public static func notice(_ text: String) -> MenuEntry { MenuEntry(title: text) }
 }

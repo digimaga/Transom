@@ -108,6 +108,7 @@ final class FixtureWorkspace {
 @MainActor final class MenuCoordinator {
     var target: WindowToken?
     var cancelled: [WindowToken] = []
+    func releaseIfExpired() {}
     func cancel() {
         if let target { cancelled.append(target) }
         target = nil

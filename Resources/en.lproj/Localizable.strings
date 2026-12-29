@@ -87,7 +87,10 @@
 /* AXMenuStore.swift */
 "このアプリはメニュー情報を公開していません。" = "This app doesn't expose menu information.";
 "未展開または非対応のメニューです。元のMacメニューを使用してください。" = "This menu is unexpanded or unsupported. Use the original Mac menu instead.";
-"取得上限に達しました。残りは元のMacメニューを使用してください。" = "Reached the retrieval limit. Use the original Mac menu for the rest.";
+"続きを表示" = "Show More";
+"読み込み中…" = "Loading…";
+"メニューを読み込めませんでした。" = "Couldn't load the menu.";
+"項目がありません。" = "No items.";
 "非対応のメニュー部品" = "Unsupported Menu Item";
 "メニュー" = "Menu";
 "未展開のメニュー" = "Unexpanded Menu";

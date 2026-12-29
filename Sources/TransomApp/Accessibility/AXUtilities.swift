@@ -59,6 +59,26 @@ enum AX {
     static func children(_ element: AXUIElement, budget: AXBudget? = nil) throws -> [AXUIElement] {
         elements(try value(element, kAXChildrenAttribute, budget: budget))
     }
+    /// Menu paths use the actual AXChildren indices. A malformed child must not shift them.
+    static func menuChildren(_ parent: AXUIElement, budget: AXBudget) throws -> [AXUIElement] {
+        guard let raw = try value(parent, kAXChildrenAttribute, budget: budget) else { return [] }
+        guard let values = raw as? [AnyObject] else { throw TransomError.stale }
+        let children = values.compactMap { element($0) }
+        guard children.count == values.count else { throw TransomError.stale }
+        return children
+    }
+    /// A closed menu item's child count can classify it without fetching its children.
+    static func menuChildCount(_ element: AXUIElement, budget: AXBudget) throws -> Int {
+        try budget.check()
+        configure(element)
+        var count = 0
+        let error = AXUIElementGetAttributeValueCount(element, kAXChildrenAttribute as CFString, &count)
+        switch error {
+        case .success: return count
+        case .attributeUnsupported, .noValue: return 0
+        default: throw TransomError.ax(error.rawValue)
+        }
+    }
     /// NSAlert sheets may appear only as AXSheet children, not in AXSheets.
     static func hasSheet(_ window: AXUIElement, budget: AXBudget) -> SheetPresence {
         do {

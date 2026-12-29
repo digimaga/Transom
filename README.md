@@ -111,7 +111,11 @@ For reports, see [contributing and bug reports](CONTRIBUTING.md). Remove persona
 
 ## Verification status
 
-The latest local automated verification of the drag changes, on **2026-12-29**, passed **78 Swift tests across 15 suites** and five isolated regression groups on macOS 27.0.1 / Apple Silicon. This local result is separate from verification of the distributed v0.2.0 build. The regression groups load current production code to check AX control flow, tracking, menu requests, gestures, and Bash 3.2 compatibility without live AX actions. In the 2026-10-23 test audit, nine selected mutations were detected by assertions. See the [test audit ledger](docs/TEST_AUDIT.md) for scope and evidence. Live hardware checks on 2026-12-12 covered individual scenarios only; the full acceptance checklist was not rerun. Earlier records cover specific GUI scenarios on macOS 26 and 27.0.1; these results do not guarantee every app or OS.
+The latest local automated verification of the drag and menu changes, on **2026-12-29**, passed **78 Swift tests across 15 suites** and five isolated regression groups on macOS 27.0.1 / Apple Silicon. This local result is separate from verification of the distributed v0.2.0 build.
+
+In the local build, Transom loads each submenu when you open it. Use “Show More” to reach the rest of a long list. Transom can only show entries the app exposes through Accessibility. We verified bookmark selection in Firefox 162.0.2 with a dedicated test profile.
+
+The regression groups load current production code to check AX control flow, tracking, menu requests, gestures, and Bash 3.2 compatibility without live AX actions. In the 2026-10-23 test audit, assertions detected nine selected mutations. See the [test audit ledger](docs/TEST_AUDIT.md) for scope and evidence. Hardware checks on 2026-12-12 covered individual scenarios. Earlier GUI checks on macOS 26 and 27.0.1 covered specific apps and OS versions.
 
 Multiple displays, Intel hardware, and a complete acceptance rerun on macOS 27 remain unverified. See the dated [validation records](docs/VALIDATION.md) and [acceptance checklist](docs/ACCEPTANCE.md) for individual results. `BUILD_STATUS.json` is the historical 2026-09-16 build snapshot, not the current compatibility summary. `MANIFEST.sha256` is a historical checksum list matching all 41 entries at `cd11c86`; do not use it to verify current artifacts.
 

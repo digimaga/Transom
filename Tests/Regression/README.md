@@ -37,12 +37,12 @@ Controllerの抽出は宣言名の一意性・brace対応・コンパイルを�
 |AX placementCases|拡大はposition→size、縮小はsize→position。実workerがCG受理枠を返し、違うPIDのreadbackでは後続writeしない|
 |AX mainRunLoopCase|実MainRunLoop.performがeventTracking common mode内で完了を配送|
 |AX scanCases|完全更新／部分属性失敗／一覧失敗／連続不在／再出現で、保持・非表示・削除とincarnation更新を使い分ける|
-|AX menuCases|prepare中の文書変化、focusedElement/selectionRange、root/path参照・role/title/enabled変化を拒否。正常executeも同一sessionで再送しない|
+|AX menuCases|prepare・サブメニュー読取中の文脈変化、root/pathや続きの参照変化を拒否。階層ごとの読取、500要素の区切りと続き、実行時のrole/title/enabled等の照合を確認し、正常executeも同一sessionで再送しない|
 |Controller trackerCases / monitorCases|非空ID→読取→follow、所有PID一致、他窓の独立性、CG座標優先、即時計測／重複start／timer common登録／stop、local event同一性、監視解除とlate event抑止|
 |Controller placementCases|縦最大化→通常最大化→通常復元→縦復元、2窓の履歴分離、受理枠、指定1枚へのreserve|
 |Controller completionCases / scanAndTransitionCases|旧focus/reserve/scan完了が新しい要求・worker・instanceを壊さない。現行transitionの取消範囲を保持|
-|Menuの6関数|popup中は実行せず閉じてから1回、準備前／popup後の文脈変化、古いfocus/prepare/execute応答、popup再入、安全なdisabled/notice/子項目/mark/shortcut|
+|Menuのテスト|popup中は実行せず閉じてから1回、準備前／popup後の文脈変化、古い応答とpopup再入、安全なdisabled/notice/子項目/mark/shortcut。開いた階層と続きだけを要求し、読取中・失敗後・取消後の応答、表示中の許可失効による終了、実行確定後の応答通知を確認|
 |Gestureの2条件|HeaderView本体とDragSurface双方で、遅延drag開始の初期座標とbegin→move→endの排他性|
 |Shellの2条件|標準bashのset -u下でpluginなし／あり、空白入りtoolchainパスを壊さず通常検証へ進む|
 
-本番コードの全分岐・実IPC・第三者アプリ・Spaces・表示順序・物理マウス・OS差は保証しない。実機受入は `docs/ACCEPTANCE.md`、今回の証拠と制約は `docs/VALIDATION.md`、監査IDとの対応は `docs/TEST_AUDIT.md` を参照。
+メニューの新しい階層読取と続きの試験は2026-12-29のローカル修正版を対象とし、配布済みv0.2.0の試験結果ではない。模擬AXは実IPCの応答時間や、第三者アプリが公開するメニュー項目を再現・保証しない。本番コードの全分岐・実IPC・第三者アプリ・Spaces・表示順序・物理マウス・OS差は保証しない。実機受入は `docs/ACCEPTANCE.md`、今回の証拠と制約は `docs/VALIDATION.md`、監査IDとの対応は `docs/TEST_AUDIT.md` を参照。
