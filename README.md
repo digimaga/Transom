@@ -8,7 +8,11 @@ Transom is a menu-bar app that adds a separate title bar above ordinary macOS wi
 
 The name comes from the small window above a door or window: a *transom*.
 
-**Development preview · 0.1.0-dev · MIT license.** Build from source using the steps below. Compatibility depends on the app and macOS version; there is no Apple-notarized release. See [verification status](#verification-status) before using it with important work.
+**Development preview 0.1.0-dev (app version 0.1.0, build 1) · MIT license**
+
+[Download for Apple Silicon (DMG)](https://github.com/digimaga/Transom/releases/download/v0.1.0-dev/Transom-0.1.0-dev-arm64.dmg) · [Build from source](#from-source) · [Verification status](#verification-status)
+
+The DMG is for Apple Silicon Macs running macOS 14 or later. The app has an ad hoc signature and no Developer ID signature or Apple notarization. macOS may block it from opening.
 
 ## Screenshot
 
@@ -31,12 +35,22 @@ The name comes from the small window above a door or window: a *transom*.
 | --- | --- |
 | macOS | Build target: macOS 14 or later. Recorded hardware testing covers specific scenarios on macOS 26 and 27.0.1, not every supported OS. |
 | Hardware | Hardware verification was performed on Apple Silicon. Intel Macs have not been verified. |
-| Build tools | Swift 6 toolchain from Xcode or compatible Command Line Tools. The project uses Swift 5 language mode. |
-| Permission | Accessibility access for the built `Transom.app`. |
+| Build tools (source only) | Swift 6 toolchain from Xcode or compatible Command Line Tools. The project uses Swift 5 language mode. |
+| Permission | Accessibility access for the copy of `Transom.app` you launch. |
 
 There are no external Swift package dependencies. Homebrew and XcodeGen are not required.
 
-## Build and run
+## Install and launch
+
+### From the DMG
+
+1. Open the downloaded DMG.
+2. Drag **Transom** to the **Applications** folder, then eject the disk image.
+3. Open **Transom** from Applications.
+
+Continue to [First launch and permissions](#first-launch-and-permissions).
+
+### From source
 
 Clone this repository, or download and extract its source ZIP. From Terminal:
 
@@ -49,13 +63,15 @@ open dist/Transom.app
 
 If you downloaded the ZIP, open Terminal in the extracted `Transom` folder and start with the build command.
 
+By default the build writes `dist/Transom.app`; it does not install into `/Applications` or enable launch at login. Use a fixed app location. If you move or rebuild it, check Accessibility permission for the copy you actually launch.
+
+### First launch and permissions
+
 1. Find **TR** in the macOS menu bar.
 2. Allow **Transom** in **System Settings → Privacy & Security → Accessibility**, then restart Transom if the bars do not appear.
 3. Move an ordinary window down to leave about 40 points below the menu bar. The default external bar is 30 points high and needs room above the window.
 
 Alternatively, choose **TR → Reserve Bar Space on Frontmost Window**. This explicitly moves, and if needed shrinks, just that window. Transom does not rearrange windows automatically at launch. Window movement and resizing also occur when you use its drag, maximize, or restore controls. Raising the bar height can hide a bar when space is insufficient. Lowering the height can restore the bar and its right-click reserve-space control when space becomes sufficient; the TR reserve-space command also remains available.
-
-By default the build writes `dist/Transom.app`; it does not install into `/Applications` or enable launch at login. Use a fixed app location. If you move or rebuild it, check Accessibility permission for the copy you actually launch.
 
 ### Signing and updates
 
@@ -95,7 +111,7 @@ For reports, see [contributing and bug reports](CONTRIBUTING.md). Remove persona
 
 ## Verification status
 
-The latest recorded local verification, on **2026-12-12**, passed **74 tests across 15 suites**, five isolated regression groups, and compilation of both apps on macOS 27.0.1 / Apple Silicon. The regression groups load current production code to check AX control flow, tracking, menu requests, gestures, and Bash 3.2 compatibility without live AX actions. In the 2026-10-23 test audit, nine selected mutations were detected by assertions. See the [test audit ledger](docs/TEST_AUDIT.md) for scope and evidence. The apps were not launched for live GUI acceptance. Earlier records cover specific GUI scenarios on macOS 26 and 27.0.1; these results do not guarantee every app or OS.
+The latest recorded local automated verification, on **2026-12-29**, passed **75 tests across 15 suites**, five isolated regression groups, and compilation of both apps on macOS 27.0.1 / Apple Silicon. The regression groups load current production code to check AX control flow, tracking, menu requests, gestures, and Bash 3.2 compatibility without live AX actions. In the 2026-10-23 test audit, nine selected mutations were detected by assertions. See the [test audit ledger](docs/TEST_AUDIT.md) for scope and evidence. Live hardware checks on 2026-12-12 covered individual scenarios only; the full acceptance checklist was not rerun. Earlier records cover specific GUI scenarios on macOS 26 and 27.0.1; these results do not guarantee every app or OS.
 
 Multiple displays, Intel hardware, and a complete acceptance rerun on macOS 27 remain unverified. See the dated [validation records](docs/VALIDATION.md) and [acceptance checklist](docs/ACCEPTANCE.md) for individual results. `BUILD_STATUS.json` is the historical 2026-09-16 build snapshot, not the current compatibility summary. `MANIFEST.sha256` is a historical checksum list matching all 41 entries at `cd11c86`; do not use it to verify current artifacts.
 

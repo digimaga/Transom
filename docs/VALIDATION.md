@@ -4,7 +4,18 @@
 
 |候補SHA|署名|環境（OS・CPU等）|更新・復旧の実施／未実施と結果|
 |---|---|---|---|
-| | | | |
+|`7485312`（0.1.0-dev、ビルド1）|アドホック、Apple未公証|macOS 27.0.1／arm64|2026-12-29にDMGの内容と一時フォルダでの起動・終了を確認。既存アプリの更新・復旧は未実施。|
+
+## 2026-12-29　0.1.0-dev の配布用ビルド
+
+macOS 27.0.1（26A434）／Apple Silicon（arm64）／Xcode 27.3（27C47）／Apple Swift 6.4.4、言語モード5。`git archive` で取り出した `7485312` で次を確認した。
+
+- `bash scripts/verify.sh` が終了0。TransomとTransomLabをコンパイルし、Swiftテスト75件（15スイート）と回帰試験5群（accessibility 291/291、controller 154/154、menu 6/6、gesture 2/2、shell 2/2）がすべて成功した。
+- `CODESIGN_IDENTITY=-` で `bash scripts/build-app.sh` に `--debug`、`--lab`、`--release` をそれぞれ指定してビルドした。配布用DMGにはリリース版のTransom.appとApplicationsへのリンクを入れた。
+- `hdiutil verify` の後、DMGを読み取り専用でマウントした。アプリはビルド出力と一致し、`codesign --verify --strict` に合格した。実行ファイルはarm64、最小OSはmacOS 14.0。
+- 配布用アプリのコピーを一時フォルダから `-enabled NO` で起動し、メニューバーアプリとして起動が完了し、終了できることを確認した。ブラウザ経由で取得した場合の初回起動、権限の付与、実際のウィンドウやメニューの操作、受入試験全体の再実施は今回の確認に含まない。
+
+`Transom-0.1.0-dev-arm64.dmg` のSHA-256は `a7ed602260f4430796e3462764385ed55b5d627de9ad12b9681417cb7e8ec17d`。
 
 ## 2026-12-12：保留項目（B-09・B-14・B-15・SEC-01・SEC-04）の実機確認
 
