@@ -54,13 +54,18 @@ private final class ActionButton: NSButton {
 
 private let topEdgeBand: CGFloat = 5
 
+private extension NSEvent {
+    // Quartz supplies the event's screen position in AppKit coordinates, independent of the bar's current frame.
+    var mouseScreenLocation: NSPoint? { cgEvent?.unflippedLocation }
+}
+
 /// The empty stretch after the menus: the handle for dragging the window. It shows no text on purpose;
 /// the window's own title bar and the app's tabs already name the document, and the app name sits at the
 /// left of the bar. The tool tip still carries "app — title" for anyone who hovers.
 private final class DragSurface: NSView {
     var began: ((NSPoint) -> Void)?
     var moved: (() -> Void)?
-    var ended: (() -> Void)?
+    var ended: ((NSPoint?) -> Void)?
     /// Windows-style: a double click on the empty stretch toggles maximize instead of starting a drag.
     var doubleClicked: (() -> Void)?
     /// Double click in the top edge band (like the Windows top border): vertical maximize instead.
@@ -77,8 +82,9 @@ private final class DragSurface: NSView {
     override func shouldDelayWindowOrdering(for event: NSEvent) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
         NSApp.preventWindowOrdering()
+        guard let window else { return }
         mouseDownPoint = event.locationInWindow
-        mouseDownScreenPoint = NSEvent.mouseLocation
+        mouseDownScreenPoint = event.mouseScreenLocation ?? window.convertPoint(toScreen: mouseDownPoint)
         // The view is flipped and sits at y=0 of the bar, so a small local y is the top edge.
         pendingTopEdgeDoubleClick = convert(event.locationInWindow, from: nil).y <= topEdgeBand
         dispatch(gesture.mouseDown(clickCount: event.clickCount))
@@ -87,13 +93,15 @@ private final class DragSurface: NSView {
         dispatch(gesture.mouseDragged(distance: hypot(event.locationInWindow.x - mouseDownPoint.x,
                                                        event.locationInWindow.y - mouseDownPoint.y)))
     }
-    override func mouseUp(with event: NSEvent) { dispatch(gesture.mouseUp()) }
-    private func dispatch(_ actions: [TitleBarGesture.Action]) {
+    override func mouseUp(with event: NSEvent) {
+        dispatch(gesture.mouseUp(), releasePoint: event.mouseScreenLocation)
+    }
+    private func dispatch(_ actions: [TitleBarGesture.Action], releasePoint: NSPoint? = nil) {
         for action in actions {
             switch action {
             case .beginDrag: began?(mouseDownScreenPoint)
             case .moveDrag: moved?()
-            case .endDrag: ended?()
+            case .endDrag: ended?(releasePoint)
             case .doubleClick:
                 if pendingTopEdgeDoubleClick { topEdgeDoubleClicked?() }
                 else { doubleClicked?() }
@@ -136,7 +144,7 @@ final class HeaderView: NSView {
     var onActivate: (() -> Void)?
     var onDragBegan: ((NSPoint) -> Void)?
     var onDragMoved: (() -> Void)?
-    var onDragEnded: (() -> Void)?
+    var onDragEnded: ((NSPoint?) -> Void)?
     var onMinimize: (() -> Void)?
     var onMaximize: (() -> Void)?
     /// Windows-style vertical maximize: a double click in the bar's top edge band.
@@ -215,7 +223,7 @@ final class HeaderView: NSView {
         }
         titleSurface.began = { [weak self] point in self?.onDragBegan?(point) }
         titleSurface.moved = { [weak self] in self?.onDragMoved?() }
-        titleSurface.ended = { [weak self] in self?.onDragEnded?() }
+        titleSurface.ended = { [weak self] point in self?.onDragEnded?(point) }
         titleSurface.doubleClicked = { [weak self] in self?.onMaximize?() }
         titleSurface.topEdgeDoubleClicked = { [weak self] in self?.onVerticalMaximize?() }
         applyMetrics()
@@ -237,8 +245,9 @@ final class HeaderView: NSView {
     override func shouldDelayWindowOrdering(for event: NSEvent) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
         NSApp.preventWindowOrdering()
+        guard let window else { return }
         mouseDownPoint = event.locationInWindow
-        mouseDownScreenPoint = NSEvent.mouseLocation
+        mouseDownScreenPoint = event.mouseScreenLocation ?? window.convertPoint(toScreen: mouseDownPoint)
         // Flipped view: a small y is the top edge band, treated like the Windows top border.
         pendingTopEdgeDoubleClick = convert(event.locationInWindow, from: nil).y <= topEdgeBand
         dispatch(gesture.mouseDown(clickCount: event.clickCount))
@@ -247,13 +256,15 @@ final class HeaderView: NSView {
         dispatch(gesture.mouseDragged(distance: hypot(event.locationInWindow.x - mouseDownPoint.x,
                                                        event.locationInWindow.y - mouseDownPoint.y)))
     }
-    override func mouseUp(with event: NSEvent) { dispatch(gesture.mouseUp()) }
-    private func dispatch(_ actions: [TitleBarGesture.Action]) {
+    override func mouseUp(with event: NSEvent) {
+        dispatch(gesture.mouseUp(), releasePoint: event.mouseScreenLocation)
+    }
+    private func dispatch(_ actions: [TitleBarGesture.Action], releasePoint: NSPoint? = nil) {
         for action in actions {
             switch action {
             case .beginDrag: onDragBegan?(mouseDownScreenPoint)
             case .moveDrag: onDragMoved?()
-            case .endDrag: onDragEnded?()
+            case .endDrag: onDragEnded?(releasePoint)
             case .doubleClick:
                 if pendingTopEdgeDoubleClick { onVerticalMaximize?() }
                 else { onMaximize?() }

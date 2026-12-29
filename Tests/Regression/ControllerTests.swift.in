@@ -119,7 +119,7 @@ final class FixtureWorkspace {
 
 @MainActor final class DragCoordinator {
     var target: WindowToken?
-    var onMoved: ((WindowToken, Rect) -> Void)?
+    var onMoved: ((WindowToken) -> Void)?
     var pendingReleased = false
     func cancelReleasedPendingFocus() { if pendingReleased { cancel(); pendingReleased = false } }
     func cancel() { target = nil }
@@ -444,12 +444,10 @@ __CONTROLLER_METHODS__
         check(otherPanel.positionCount == previous && otherPanel.isVisible, "missing sample does not hide known panel")
 
         let (dragController, _, dragToken, dragPanel) = setup()
-        let logical = Rect(x: 300, y: 200, width: 400, height: 300)
         let actual = Rect(x: 160, y: 140, width: 400, height: 300)
         WindowServer.windows[dragToken.windowID] = window(dragToken.windowID, dragToken.pid, actual)
-        dragController.drag.onMoved?(dragToken, logical)
-        check(dragPanel.targetFrame == actual && dragPanel.targetFrame != logical,
-              "drag completion follows CG frame rather than AX logical frame")
+        dragController.drag.onMoved?(dragToken)
+        check(dragPanel.targetFrame == actual, "drag completion follows the current CG frame")
         check(WindowServer.describeCalls.last == [dragToken.windowID], "drag completion samples exact ID")
     }
 

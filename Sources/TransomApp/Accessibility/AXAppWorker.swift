@@ -283,27 +283,24 @@ final class AXAppWorker {
         return record
     }
     /// One step of a header drag. `thorough` runs the full focus/state validation and the settability
-    /// check; otherwise the exact ID, focused-window identity, and frontmost PID are re-read, keeping each step to a
-    /// few AX round trips so the window keeps up with the mouse. Returns the frame the window actually
-    /// took (an app may clamp or refuse the position), so the header can be placed on it right away.
-    func move(_ token: WindowToken, to point: Point, thorough: Bool, permit: OperationPermit,
-              completion: @escaping @MainActor (Result<Rect, Error>) -> Void) {
+    /// check; otherwise the exact ID, focused-window identity, and frontmost PID are re-read.
+    /// Consume the session's latest destination after validation, immediately before the AX write.
+    func move(_ token: WindowToken, nextPoint: @escaping @Sendable () -> Point?, thorough: Bool,
+              permit: OperationPermit, completion: @escaping @MainActor (Result<Void, Error>) -> Void) {
         let enqueued = ProcessInfo.processInfo.systemUptime
         submit({ worker in
             let started = ProcessInfo.processInfo.systemUptime
             let record = thorough ? try worker.validateFocus(token) : try worker.validateDragTarget(token)
-            guard permit.isValid(), worker.lifetime.isValid(), point.x.isFinite, point.y.isFinite else {
-                throw TransomError.cancelled
-            }
+            guard permit.isValid(), worker.lifetime.isValid() else { throw TransomError.cancelled }
             if thorough, !AX.settable(record.element, kAXPositionAttribute) { throw TransomError.cancelled }
             guard permit.isValid(), worker.lifetime.isValid() else { throw TransomError.cancelled }
             let validated = ProcessInfo.processInfo.systemUptime
+            guard let point = nextPoint(), point.x.isFinite, point.y.isFinite,
+                  permit.isValid(), worker.lifetime.isValid() else { throw TransomError.cancelled }
             try AX.setPosition(record.element, point)
-            let actual = try AX.frame(record.element)
             let finished = ProcessInfo.processInfo.systemUptime
-            // Timing only (no titles): queue wait, validation, set+readback, in ms.
+            // Timing only (no titles): queue wait, validation and write, in ms.
             AXAppWorker.focusLogger.debug("move step ax queue-wait \((started - enqueued) * 1000, format: .fixed(precision: 1), privacy: .public) validate \((validated - started) * 1000, format: .fixed(precision: 1), privacy: .public) set \((finished - validated) * 1000, format: .fixed(precision: 1), privacy: .public)")
-            return actual
         }, completion: completion)
     }
     /// Presses one of the target window's own standard buttons (AXMinimizeButton / AXCloseButton) exactly

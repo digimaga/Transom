@@ -3,6 +3,12 @@ import Testing
 import TransomCore
 @testable import TransomApp
 
+private final class MouseEventWithoutCGEvent: NSEvent {
+    override var cgEvent: CGEvent? { nil }
+    override var locationInWindow: NSPoint { NSPoint(x: 300, y: 15) }
+    override var clickCount: Int { 1 }
+}
+
 @Suite(.serialized) @MainActor struct HeaderViewTests {
     private let headings = ["App", "File", "Edit", "View", "Window", "Help"].enumerated().map {
         MenuHeading(index: $0.offset, title: $0.element)
@@ -100,7 +106,7 @@ import TransomCore
         var beganAt: [NSPoint] = []
         header.onDragBegan = { beganAt.append($0); calls.append("begin") }
         header.onDragMoved = { calls.append("move") }
-        header.onDragEnded = { calls.append("end") }
+        header.onDragEnded = { _ in calls.append("end") }
         header.onMaximize = { calls.append("maximize") }
         header.onVerticalMaximize = { calls.append("vertical") }
         let center = NSPoint(x: surface.frame.midX, y: 15)
@@ -131,6 +137,27 @@ import TransomCore
         header.isHidden = true
         surface.mouseUp(with: event(.leftMouseUp, at: center, in: window, clickCount: 2))
         #expect(calls == ["maximize"])
+    }
+
+    @Test(arguments: [false, true])
+    func missingCGEventFallsBackOnlyForPress(titleSurface: Bool) {
+        let (window, header) = makeWindow()
+        header.layoutSubtreeIfNeeded()
+        let surface = titleSurface ? header.subviews[1] : header
+        let press = MouseEventWithoutCGEvent()
+        let start = window.convertPoint(toScreen: press.locationInWindow)
+        var beginnings: [NSPoint] = []
+        var releases: [NSPoint?] = []
+        header.onDragBegan = { beginnings.append($0) }
+        header.onDragEnded = { releases.append($0) }
+
+        surface.mouseDown(with: press)
+        surface.mouseDragged(with: event(.leftMouseDragged, at: NSPoint(x: 310, y: 15), in: window))
+        window.setFrameOrigin(NSPoint(x: window.frame.minX + 20, y: window.frame.minY))
+        surface.mouseUp(with: MouseEventWithoutCGEvent())
+
+        #expect(beginnings == [start])
+        #expect(releases == [nil])
     }
 
     @Test func focusedFillAndBaseColorsReachRealButtonTints() {

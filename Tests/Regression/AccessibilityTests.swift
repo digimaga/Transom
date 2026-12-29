@@ -75,10 +75,10 @@ private enum AXRegression {
             context.worker.focus(context.token, permit: permit) { continuation.resume(returning: $0) }
         }
     }
-    @MainActor static func moved(_ context: AXTestContext, permit: OperationPermit,
-                                 thorough: Bool = true) async -> Result<Rect, Error> {
+    @MainActor static func moved(_ context: AXTestContext, permit: OperationPermit, thorough: Bool = true,
+                                 nextPoint: @escaping @Sendable () -> Point? = { Point(x: 120, y: 130) }) async -> Result<Void, Error> {
         await withCheckedContinuation { continuation in
-            context.worker.move(context.token, to: Point(x: 120, y: 130), thorough: thorough,
+            context.worker.move(context.token, nextPoint: nextPoint, thorough: thorough,
                                 permit: permit) { continuation.resume(returning: $0) }
         }
     }
@@ -252,6 +252,43 @@ private enum AXRegression {
         let cancelledResult = await moved(cancelled, permit: permit, thorough: false)
         check(failed(cancelledResult), "quick move cancellation during frontmost read fails")
         check(AXFixture.writes.isEmpty, "quick move cancellation after frontmost read sends zero writes")
+    }
+
+    @MainActor static func moveDestinationCases() async {
+        let latest = Point(x: 140, y: 150)
+        for thorough in [false, true] {
+            let target = context()
+            let finalCheck = thorough ? "settable:\(kAXPositionAttribute)" : "focusedPID"
+            AXFixture.failFrameAt = 1
+            let result = await moved(target, permit: OperationPermit(), thorough: thorough) {
+                AXFixture.reads.last == finalCheck ? latest : Point(x: 120, y: 130)
+            }
+            check(succeeded(result), "move succeeds without reading back frame, thorough=\(thorough)")
+            check(AXFixture.frameValue.x == latest.x && AXFixture.frameValue.y == latest.y,
+                  "move obtains destination after final AX check, thorough=\(thorough)")
+            check(AXFixture.writes == ["position"] && AXFixture.frameReads == 0,
+                  "move performs a single write without frame reads, thorough=\(thorough)")
+        }
+
+        for invalid: Point? in [nil, Point(x: .infinity, y: 150)] {
+            let target = context()
+            let result = await moved(target, permit: OperationPermit()) { invalid }
+            check(failed(result) && AXFixture.writes.isEmpty, "move rejects missing or non-finite destination")
+        }
+
+        let target = context()
+        let permit = OperationPermit()
+        let revoked = await moved(target, permit: permit) {
+            permit.cancel()
+            return latest
+        }
+        check(failed(revoked) && AXFixture.writes.isEmpty, "move rechecks permit before sending committed destination")
+
+        let failing = context()
+        AXFixture.failWriteAt = 1
+        let failure = await moved(failing, permit: OperationPermit())
+        check(failed(failure) && AXFixture.writes == ["position"] && AXFixture.frameReads == 0,
+              "move reports the write error without reading back or retrying")
     }
 
     @MainActor static func placementCases() async {
@@ -992,6 +1029,7 @@ private enum AXRegression {
         await AXRegression.actionCases()
         await AXRegression.cancellationCases()
         await AXRegression.quickMoveFrontmostCases()
+        await AXRegression.moveDestinationCases()
         await AXRegression.placementCases()
         await AXRegression.placementFailureAndDelayCases()
         await AXRegression.placementStoppedAfterWriteCases()

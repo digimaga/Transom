@@ -241,11 +241,7 @@ def main():
             files = [path, tracker]
         elif suite == "gesture":
             path = output / "HeaderView.swift"
-            source = read("Sources/TransomApp/Header/HeaderView.swift")
-            source, replacements = re.subn(r"\bNSEvent\.mouseLocation\b", "FixturePointer.location", source)
-            if replacements != 2:
-                raise ValueError("Expected both HeaderView and DragSurface pointer inputs")
-            path.write_text(source, encoding="utf-8")
+            path.write_text(read("Sources/TransomApp/Header/HeaderView.swift"), encoding="utf-8")
             runtime = output / "RuntimeModels.swift"
             runtime.write_text(read("Sources/TransomApp/App/RuntimeModels.swift"), encoding="utf-8")
             files = [path, runtime, ROOT / "Tests/Regression/GestureTests.swift"]

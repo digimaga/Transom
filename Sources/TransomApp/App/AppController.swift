@@ -115,9 +115,8 @@ final class AppController: NSObject, NSMenuDelegate {
             self.fastPollUntil = max(self.fastPollUntil, ProcessInfo.processInfo.systemUptime + 0.15)
             self.recordInteraction()
         }
-        // AX readback can lead the visible window. Use the same WindowServer frame source as the timer
-        // so an AX completion cannot pull the header ahead, then let the next sample catch the commit.
-        drag.onMoved = { [weak self] token, _ in self?.tracker.sample([token.windowID]) }
+        // Sample the visible WindowServer frame after the AX write, just as the timer does.
+        drag.onMoved = { [weak self] token in self?.tracker.sample([token.windowID]) }
         drag.onFinished = { [weak self] token in
             self?.dirtyApplications.insert(token.pid)
             // cancel() can be called while render() is removing a panel. Refresh after it returns.
@@ -518,8 +517,14 @@ final class AppController: NSObject, NSMenuDelegate {
             self.drag.begin(token: token, worker: worker, frame: frame,
                             initialMouse: geometry.globalMouse(at: mouseDownPoint))
         }
-        panel.headerView.onDragMoved = { [weak self] in self?.drag.moved() }
-        panel.headerView.onDragEnded = { [weak self] in self?.drag.ended() }
+        panel.headerView.onDragMoved = { [weak self, weak panel] in
+            guard let self, let panel, self.panels[token] === panel, self.drag.target == token else { return }
+            self.drag.moved()
+        }
+        panel.headerView.onDragEnded = { [weak self, weak panel] mouseUpPoint in
+            guard let self, let panel, self.panels[token] === panel, self.drag.target == token else { return }
+            self.drag.ended(at: mouseUpPoint)
+        }
         panel.headerView.onMinimize = { [weak self] in self?.pressWindowButton(token, attribute: "AXMinimizeButton") }
         panel.headerView.onClose = { [weak self] in self?.pressWindowButton(token, attribute: "AXCloseButton") }
         panel.headerView.onMaximize = { [weak self] in self?.toggleMaximize(token) }

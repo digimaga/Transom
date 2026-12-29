@@ -23,7 +23,7 @@ python3 scripts/run-regression-tests.py --suite shell
 |accessibility／`AccessibilityTests.swift` + `AccessibilityFixture.swift`|AXAppWorker、AXMenuStore、RuntimeModels全文、Core。実workerのシリアルキュー・permit・scan・witness・メニューツリー・二段階配置・MainRunLoop|AX属性・setter・action、WindowServerをインメモリー化。AXUIElementCreateApplicationは参照の生成のみ。actionは記録用関数へ置換し、observer IPCは呼ばれたら失敗。未知のAX APIを生成時に拒否する。AXUtilitiesのIPC・権限・タイムアウト動作は対象外|
 |controller／`ControllerTests.swift.in`|実FrameTracker、ServerWindow/Snapshot、WorkerState、Controllerの追跡／配置／履歴／scan／transition／監視登録・suspendメソッド、対応するstorageとcallback結線|CG metadata・画面・panel・worker完了・イベント監視の登録先を制御。AppControllerの起動全体・描画・実NSWorkspace・実イベント配送・retire内部は対象外|
 |menu／`MenuTests.swift`|MenuCoordinator全文と実選択target/action、Core permit|NSMenu/Item、アプリ活性化、panel座標変換、worker応答。popupの再入順序を制御し、実NSMenuのkeyboard/AX操作はしない|
-|gesture／`GestureTests.swift`|HeaderView全文（DragSurface含む）、RuntimeModels、Core gesture|2箇所のマウスポインタ読取だけを固定値へ置換。mouseDown→移動で値を変え、down時の位置がcallbackへ渡ることを確認。所有する非表示NSWindow上のメソッド直接配送であり、OSがhidden viewへmouseUpを届ける証明ではない|
+|gesture／`GestureTests.swift`|HeaderView全文（DragSurface含む）、RuntimeModels、Core gesture|実製品のコードを変更せず、両入力面の押下・解放イベントの画面座標と移動量、単クリック・ダブルクリック・2回目押下後のドラッグを確認。所有する非表示NSWindow上のメソッド直接配送であり、OSがhidden viewへmouseUpを届ける証明ではない|
 |shell／runner内|現行verify.sh、check-source.py、`/bin/bash`|xcrunを引数記録shimへ、再帰するrunner呼出しを記録へ置換。plugin有無・空白入りパス・引数と順序を検査する。Swift build/testの成功証拠には数えない|
 
 Controllerの抽出は宣言名の一意性・brace対応・コンパイルを要求する限定的な抽出器で、Swift AST parserではない。対象宣言・storage・callbackが変われば、fixtureも意図をレビューして更新する。古い生成物へのfallbackはない。非採用の「Space transition時にextraPermitsを一括取消」は期待仕様にしない。
