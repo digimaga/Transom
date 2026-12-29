@@ -29,6 +29,16 @@ The DMG is for Apple Silicon Macs running macOS 14 or later. The app has an ad h
 - **Appearance settings.** Choose the bar color, active-window accent, line or fill style, line thickness, and bar height from the **TR** menu.
 - **Per-app exclusions and optional launch at login.** Manage both from **TR**. The interface follows the macOS language setting, with Japanese and English support.
 
+### Experimental native drag (unreleased current source)
+
+The current source adds **TR → Drag Using the Native Mac Method (Experimental)**. It is not included in the published v0.2.0 DMG. It is off by default, and dragging uses the existing Accessibility method. When enabled, the feature requires separate macOS **Screen & System Audio Recording** permission. It does not capture or save screen images or audio. Turning the feature off does not revoke the OS permission. Change that separately in System Settings. Permission changes may require restarting Transom. If permission is absent or the method is unsupported, the existing Accessibility path is used. The native method requires a mouse-down input event and verifies that the same press is still held. Explicit session input through Accessibility is also eligible.
+
+If the option is still unchecked after you grant permission, select it again in the TR menu. When a window moves too close to the top of the screen to fit the bar, Transom hides the bar. Move the window down to make room for it again.
+
+The bar may briefly overlap the top edge of the window as it starts moving. If you release the button immediately after starting a drag, the window can stop short or return to its starting position. Once macOS takes over, Transom leaves the final position to macOS. Turn the option off if this affects your workflow.
+
+This drag method uses the private `SLSDragWindowRelativeToMouse` function through `TransomBridge`, alongside the existing private functions `SLSMainConnectionID` and `_AXUIElementGetWindow`. It depends on macOS and may stop working in a future version.
+
 ## Requirements
 
 | Item | Requirement |
@@ -84,7 +94,7 @@ Quit Transom from **TR** before replacing or rebuilding the app. Signature chang
 Accessibility access lets Transom read window and menu information and perform the actions you select in other apps, including saving or closing documents. Those actions are handled by the target app and can change its data.
 
 - Window titles, available document URLs, menu labels, and selection context are used in memory to identify and validate the target. Window titles can appear in the bar's tooltip.
-- Transom has no app network communication or analytics. It does not request Screen Recording or Input Monitoring, record keystrokes, disable SIP, or inject code into other apps.
+- Transom has no app network communication or analytics. The optional experimental native drag in the current source requests Screen & System Audio Recording permission only when the user chooses to enable it, as described above. Transom does not request Input Monitoring, record keystrokes, disable SIP, or inject code into other apps.
 - Appearance settings, enabled state, and excluded app identifiers are stored locally in macOS preferences. Runtime logs record status, numeric window IDs, and timing; they do not include document names, document URLs, menu labels, or selected text.
 - **TR → Copy Diagnostics (No Document Names)** copies version, OS, permission/capability flags, and counts to your clipboard. Nothing is uploaded automatically. The legacy private ordering API is detected for diagnostics only and is not used for current rendering; AppKit public relative ordering and a metadata check determine placement. Review the contents before sharing them.
 
@@ -111,7 +121,7 @@ For reports, see [contributing and bug reports](CONTRIBUTING.md). Remove persona
 
 ## Verification status
 
-The latest local automated verification of the drag and menu changes, on **2026-12-29**, passed **78 Swift tests across 15 suites** and five isolated regression groups on macOS 27.0.1 / Apple Silicon. This local result is separate from verification of the distributed v0.2.0 build.
+A local automated verification of the drag and menu changes, on **2026-12-29**, passed **95 Swift tests across 17 suites** and five isolated regression groups on macOS 27.0.1 / Apple Silicon. This local result is separate from verification of the distributed v0.2.0 build.
 
 In the local build, Transom loads each submenu when you open it. Use “Show More” to reach the rest of a long list. Transom can only show entries the app exposes through Accessibility. We verified bookmark selection in Firefox 162.0.2 with a dedicated test profile.
 

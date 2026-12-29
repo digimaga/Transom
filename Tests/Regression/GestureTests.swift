@@ -17,7 +17,7 @@ import TransomCore
             var beginnings: [NSPoint] = []
             var releases: [NSPoint?] = []
             var actions: [String] = []
-            header.onDragBegan = { beginnings.append($0); actions.append("begin") }
+            header.onDragBegan = { point, _ in beginnings.append(point); actions.append("begin") }
             header.onDragMoved = { actions.append("move") }
             header.onDragEnded = { releases.append($0); actions.append("end") }
             header.onMaximize = { actions.append("maximize") }

@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import OSLog
 import ServiceManagement
+import TransomBridge
 import TransomCore
 
 @MainActor
@@ -21,6 +22,7 @@ final class AppController: NSObject, NSMenuDelegate {
     private let server = WindowServer()
     private let menus = MenuCoordinator()
     private let drag = DragCoordinator()
+    private let nativeDragPreference = NativeDragPreference(isSupported: { WBHasNativeDrag() })
     private let tracker = FrameTracker()
     private let logger = Logger(subsystem: "dev.local.Transom", category: "runtime")
     private var workers: [Int32: WorkerState] = [:]
@@ -106,15 +108,15 @@ final class AppController: NSObject, NSMenuDelegate {
         menus.isTargetValid = { [weak self] token in self?.valid(token) ?? false }
         menus.onStatus = { [weak self] message in self?.status(message) }
         drag.onStatus = { [weak self] message in self?.status(message) }
-        // The AX raise just brought the drag target to the front, possibly past other windows of its app
-        // that now sit between it and the header: put the header directly behind it again now instead of
-        // waiting for the metadata pass to notice, and confirm the order at the fast cadence.
-        drag.onReady = { [weak self] token in
+        // Raising the window can leave sibling windows between it and its header.
+        // A focused window handed directly to macOS already has a verified header order.
+        drag.onReady = { [weak self] token, wasRaised in
             guard let self, let panel = self.panels[token], panel.isVisible else { return }
-            if self.server.order(panel, behind: token.windowID) == nil { panel.hide() }
+            if wasRaised, self.server.order(panel, behind: token.windowID) == nil { panel.hide() }
             self.fastPollUntil = max(self.fastPollUntil, ProcessInfo.processInfo.systemUptime + 0.15)
             self.recordInteraction()
         }
+        drag.onNativeAccepted = { [weak self] token in self?.repairOrderAfterNativeHandoff(token) }
         // Sample the visible WindowServer frame after the AX write, just as the timer does.
         drag.onMoved = { [weak self] token in self?.tracker.sample([token.windowID]) }
         drag.onFinished = { [weak self] token in
@@ -201,7 +203,7 @@ final class AppController: NSObject, NSMenuDelegate {
             observeMouseInteraction()
         }
         if now - lastApplicationsRefresh > 2 { refreshApplications(); lastApplicationsRefresh = now }
-        // A held mouse button may be a native move/resize of any window; a header drag moves one through AX.
+        // A header drag can use either AX or the system window drag.
         // Both keep the per-frame tracker and the fast metadata poll on, plus a short tail after release
         // so the final position (and any snap the app applies afterwards) is caught without delay.
         drag.releaseIfExpired()
@@ -465,25 +467,39 @@ final class AppController: NSObject, NSMenuDelegate {
                     logger.debug("order panel=\(panelID, privacy: .public) behind=\(token.windowID, privacy: .public) unsafeCount=\(panel.unsafeCount, privacy: .public)")
                     // Repair and confirm before concealing. Hiding the hit view while the ordering
                     // transaction is already being repaired drops a mouse-down queued by WindowServer.
-                    if let confirmed = server.order(panel, behind: token.windowID) {
+                    let nativeDrag = drag.nativeDragTarget == token
+                    let confirmation = nativeDrag
+                        ? server.orderSnapshot(panel, own: Set(panels.values.compactMap { UInt32(exactly: $0.windowNumber) }))
+                        : server.order(panel, behind: token.windowID)
+                    if let confirmed = confirmation {
                         self.metadata = confirmed
                         currentMetadata = confirmed
                         ordering = confirmed.ordering
-                        guard let refreshed = confirmed.byID[token.windowID],
-                              refreshed.pid == token.pid, refreshed.layer == 0, refreshed.alpha > 0,
-                              refreshed.frame == target.frame, refreshed.frame == frame,
-                              Geometry.isEligibleSize(frame),
-                              !geometry.fullFrames.contains(where: { $0.approximatelyEquals(frame, tolerance: 1) }),
-                              let refreshedScreen = Geometry.bestScreen(for: frame, visibleFrames: geometry.visibleFrames),
-                              let refreshedHeader = Geometry.externalHeader(for: frame, in: refreshedScreen, height: barHeight),
-                              refreshedHeader.approximatelyEquals(external, tolerance: 0.25),
-                              Rect(panel.frame).approximatelyEquals(Rect(desired), tolerance: 0.25),
-                              OrderingPolicy.isDirectlyBehind(headerID: panelID, targetID: token.windowID,
-                                  ownPID: ownPID, headerFrame: Geometry.panelFrame(forHeader: refreshedHeader),
-                                  frontToBack: confirmed.ordering) else {
-                            panel.hide()
-                            menus.cancel(ifTarget: token)
-                            continue
+                        if nativeDrag, let refreshed = confirmed.byID[token.windowID],
+                           refreshed.frame != target.frame || refreshed.frame != frame {
+                            guard confirmNativePanel(panel, from: confirmed, previousFrame: target.frame,
+                                                     geometry: geometry) else {
+                                panel.hide()
+                                menus.cancel(ifTarget: token)
+                                continue
+                            }
+                        } else {
+                            guard let refreshed = confirmed.byID[token.windowID],
+                                  refreshed.pid == token.pid, refreshed.layer == 0, refreshed.alpha > 0,
+                                  refreshed.frame == target.frame, refreshed.frame == frame,
+                                  Geometry.isEligibleSize(frame),
+                                  !geometry.fullFrames.contains(where: { $0.approximatelyEquals(frame, tolerance: 1) }),
+                                  let refreshedScreen = Geometry.bestScreen(for: frame, visibleFrames: geometry.visibleFrames),
+                                  let refreshedHeader = Geometry.externalHeader(for: frame, in: refreshedScreen, height: barHeight),
+                                  refreshedHeader.approximatelyEquals(external, tolerance: 0.25),
+                                  Rect(panel.frame).approximatelyEquals(Rect(desired), tolerance: 0.25),
+                                  OrderingPolicy.isDirectlyBehind(headerID: panelID, targetID: token.windowID,
+                                      ownPID: ownPID, headerFrame: Geometry.panelFrame(forHeader: refreshedHeader),
+                                      frontToBack: confirmed.ordering) else {
+                                panel.hide()
+                                menus.cancel(ifTarget: token)
+                                continue
+                            }
                         }
                         panel.unsafeCount = 0
                         panel.reveal()
@@ -496,6 +512,44 @@ final class AppController: NSObject, NSMenuDelegate {
         if let target = menus.target, !valid(target) { menus.cancel() }
         updateStatusLine()
     }
+
+    private func repairOrderAfterNativeHandoff(_ token: WindowToken) {
+        guard valid(token), let panel = panels[token], panel.isVisible, panel.alphaValue == 1,
+              let previousFrame = panel.targetFrame, let geometry = ScreenGeometry.current() else { return }
+        WindowServer.flushPendingTransaction()
+        let own = Set(panels.values.compactMap { UInt32(exactly: $0.windowNumber) })
+        guard let target = WindowServer.describe([token.windowID]).first,
+              target.id == token.windowID, target.pid == token.pid, target.layer == 0, target.alpha > 0,
+              let confirmed = server.orderSnapshot(panel, own: own),
+              confirmNativePanel(panel, from: confirmed, previousFrame: previousFrame, geometry: geometry) else {
+            panel.probe()
+            menus.cancel(ifTarget: token)
+            return
+        }
+        metadata = confirmed
+        panel.unsafeCount = 0
+    }
+
+    private func confirmNativePanel(_ panel: HeaderPanel, from snapshot: ServerSnapshot,
+                                    previousFrame: Rect, geometry: ScreenGeometry) -> Bool {
+        let token = panel.token
+        guard valid(token), panel.isVisible, let id = UInt32(exactly: panel.windowNumber),
+              let placement = NativeDragPanelPlacement.confirmed(in: snapshot, token: token,
+                  previousFrame: previousFrame, panelID: id, ownPID: ownPID, geometry: geometry,
+                  headerHeight: barHeight) else { return false }
+
+        let desired = Rect(geometry.appKit(placement.panelFrame))
+        if !Rect(panel.frame).approximatelyEquals(desired, tolerance: 0.25) {
+            panel.setFrame(desired.cgRect, display: true)
+        }
+        guard Rect(panel.frame).approximatelyEquals(desired, tolerance: 0.25) else { return false }
+        if menus.target == token, let previous = panel.targetFrame,
+           !previous.approximatelyEquals(placement.targetFrame, tolerance: 1) { menus.cancel() }
+        panel.targetFrame = placement.targetFrame
+        panel.globalHeaderFrame = placement.headerFrame
+        return true
+    }
+
     private func makePanel(_ token: WindowToken) -> HeaderPanel {
         let panel = HeaderPanel(token: token)
         panel.headerView.setAppearance(accent: accentColor, base: baseColor,
@@ -509,14 +563,29 @@ final class AppController: NSObject, NSMenuDelegate {
             self.menus.request(target: token, headings: headings, panel: panel, anchor: anchor)
         }
         panel.headerView.onActivate = { [weak self] in self?.activate(token) }
-        panel.headerView.onDragBegan = { [weak self, weak panel] mouseDownPoint in
+        panel.headerView.onDragBegan = { [weak self, weak panel] mouseDownPoint, event in
             self?.cancelPendingActivation()
             self?.cancelPendingPlacement()
             guard let self, let panel, self.valid(token), let worker = self.worker(for: token),
                   let frame = panel.targetFrame, let geometry = ScreenGeometry.current() else { return }
             self.menus.cancel()
+            let nativeRequest: NativeDragRequest?
+            if self.nativeDragPreference.isEnabledForDrag(), let header = panel.globalHeaderFrame {
+                nativeRequest = NativeDragRequest(event: event, windowNumber: panel.windowNumber,
+                                                  frame: frame, header: header)
+            } else {
+                nativeRequest = nil
+            }
+            // The snapshot only selects the route. The AX worker confirms live focus before handing off.
+            let preferNativeBeforeFocus = nativeRequest != nil
+                && NSWorkspace.shared.frontmostApplication?.processIdentifier == token.pid
+                && self.snapshot(for: token)?.focused == true
             self.drag.begin(token: token, worker: worker, frame: frame,
-                            initialMouse: geometry.globalMouse(at: mouseDownPoint))
+                            initialMouse: geometry.globalMouse(at: mouseDownPoint),
+                            nativeRequest: nativeRequest, preferNativeBeforeFocus: preferNativeBeforeFocus) { [weak self, weak panel] in
+                guard let self, let panel else { return false }
+                return self.canHandoffDrag(panel, originalFrame: frame)
+            }
         }
         panel.headerView.onDragMoved = { [weak self, weak panel] in
             guard let self, let panel, self.panels[token] === panel, self.drag.target == token else { return }
@@ -533,6 +602,18 @@ final class AppController: NSObject, NSMenuDelegate {
         panel.headerView.onReserveSpace = { [weak self] in self?.reserveOnBar(token) }
         panel.headerView.onExclude = { [weak self] in self?.exclude(token) }
         return panel
+    }
+    private func canHandoffDrag(_ panel: HeaderPanel, originalFrame: Rect) -> Bool {
+        let token = panel.token
+        guard panels[token] === panel, valid(token), panel.isVisible, panel.alphaValue == 1,
+              let header = panel.globalHeaderFrame, let id = UInt32(exactly: panel.windowNumber) else { return false }
+        let own = Set(panels.values.compactMap { UInt32(exactly: $0.windowNumber) })
+        guard let current = server.read(own: (pid: ownPID, windows: own)),
+              let target = current.byID[token.windowID], target.pid == token.pid, target.layer == 0,
+              target.alpha > 0, target.frame.approximatelyEquals(originalFrame, tolerance: 1) else { return false }
+        return OrderingPolicy.isDirectlyBehind(headerID: id, targetID: token.windowID, ownPID: ownPID,
+                                               headerFrame: Geometry.panelFrame(forHeader: header),
+                                               frontToBack: current.ordering)
     }
     /// Minimize / close through the window's own standard button. Only the exact window can be hit; the
     /// request is sent once and never retried (a close may be answered by the app's own save dialog).
@@ -766,6 +847,7 @@ final class AppController: NSObject, NSMenuDelegate {
             item.target = self; menu.addItem(item); return item
         }
         toggleItem = item(NSLocalizedString("外付けバーを有効にする", comment: "Menu item: toggles the external bar on/off"), #selector(toggle))
+        menu.addItem(nativeDragPreference.menuItem)
         _ = item(NSLocalizedString("最前面の1枚にバー用の空間を確保", comment: "Menu item: reserve bar space on the frontmost window"), #selector(reserveFocused))
         _ = item(NSLocalizedString("最前面のアプリを除外", comment: "Menu item: exclude the frontmost app"), #selector(excludeFocusedApplication))
         _ = item(NSLocalizedString("除外設定をすべて解除", comment: "Menu item: clear all app exclusions"), #selector(clearExclusions))
@@ -1103,6 +1185,7 @@ final class AppController: NSObject, NSMenuDelegate {
     /// "excluded apps" submenu opens, its per-app entries (one item removes one exclusion).
     func menuNeedsUpdate(_ menu: NSMenu) {
         if menu === statusItem.menu {
+            nativeDragPreference.refresh()
             updateLoginItem(SMAppService.mainApp.status)
             return
         }

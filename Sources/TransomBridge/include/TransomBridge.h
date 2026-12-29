@@ -11,6 +11,23 @@ extern "C" {
 bool WBHasAXWindowID(void);
 AXError WBCopyAXWindowID(AXUIElementRef element, uint32_t *windowID);
 bool WBHasRelativeOrdering(void);
+/// Runtime symbol availability only. Does not query permissions or mouse state.
+bool WBHasNativeDrag(void);
+typedef struct {
+    uint32_t downs;
+    uint32_t ups;
+    bool held;
+} WBNativeDragButtons;
+WBNativeDragButtons WBReadNativeDragButtons(void);
+typedef enum {
+    WBNativeDragNotInvoked,
+    WBNativeDragInvoked,
+    WBNativeDragAccepted,
+} WBNativeDragResult;
+typedef bool (*WBNativeDragAuthorize)(void *context);
+/// Consume the caller's permit after checking the connection and button session.
+WBNativeDragResult WBTryNativeDrag(uint32_t window, CGPoint offset, WBNativeDragButtons press,
+                                  WBNativeDragAuthorize authorize, void *context);
 /// Orders ONLY a window owned by this process; never mutates the target's level.
 /// A success code is not proof of visual correctness; the Swift layer rechecks Z-order.
 /// Returns 0 on success, -1..-4 for precondition failures, -5..-8 for the failing step

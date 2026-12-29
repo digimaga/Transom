@@ -67,6 +67,11 @@ final class WindowServer {
     /// Front-to-back on-screen windows. `own`: this process's window numbers (the header panels) and pid.
     /// They keep their place in the ordering but are not described: their frames are known locally.
     func read(own: (pid: Int32, windows: Set<UInt32>)) -> ServerSnapshot? {
+        read(own: own, requiringOrderOf: nil)
+    }
+
+    private func read(own: (pid: Int32, windows: Set<UInt32>),
+                      requiringOrderOf pair: (target: UInt32, panel: UInt32)?) -> ServerSnapshot? {
         precondition(Thread.isMainThread)
         let started = ProcessInfo.processInfo.systemUptime
         WindowServer.flushPendingTransaction()
@@ -77,6 +82,14 @@ final class WindowServer {
         }
         let foreign = ordered.filter { !own.windows.contains($0) }
         let described = Dictionary(WindowServer.describe(foreign).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        if let pair {
+            // A missing description in the gap would make the overlap check pass by omission.
+            guard let target = ordered.firstIndex(of: pair.target), described[pair.target] != nil,
+                  let panel = ordered.firstIndex(of: pair.panel), target < panel,
+                  ordered[(target + 1)..<panel].allSatisfy({ own.windows.contains($0) || described[$0] != nil }) else {
+                return nil
+            }
+        }
         var windows: [ServerWindow] = []
         var seen = Set<UInt32>()
         for id in ordered where seen.insert(id).inserted {
@@ -112,15 +125,31 @@ final class WindowServer {
     /// alone does not prove the panel is safe to reveal; missing IDs or an intervening window fail.
     @discardableResult
     func order(_ panel: HeaderPanel, behind target: UInt32) -> ServerSnapshot? {
-        precondition(Thread.isMainThread)
-        panel.level = .normal
-        panel.order(.below, relativeTo: Int(target))
-        guard let id = UInt32(exactly: panel.windowNumber), id != 0,
-              let header = panel.globalHeaderFrame,
-              let confirmed = read(own: (pid: ProcessInfo.processInfo.processIdentifier, windows: [id])) else { return nil }
+        guard let header = panel.globalHeaderFrame,
+              let (id, confirmed) = orderAndRead(panel, behind: target, own: [], requireCompleteOrder: false) else {
+            return nil
+        }
         guard OrderingPolicy.isDirectlyBehind(headerID: id, targetID: target,
             ownPID: ProcessInfo.processInfo.processIdentifier,
             headerFrame: Geometry.panelFrame(forHeader: header), frontToBack: confirmed.ordering) else { return nil }
         return confirmed
+    }
+
+    /// Reads the new order for the drag repair, whose overlap check needs the target's refreshed frame.
+    /// The caller must validate that frame and the resulting panel placement before revealing it.
+    func orderSnapshot(_ panel: HeaderPanel, own: Set<UInt32>) -> ServerSnapshot? {
+        orderAndRead(panel, behind: panel.token.windowID, own: own, requireCompleteOrder: true)?.1
+    }
+
+    private func orderAndRead(_ panel: HeaderPanel, behind target: UInt32, own: Set<UInt32>,
+                              requireCompleteOrder: Bool) -> (UInt32, ServerSnapshot)? {
+        precondition(Thread.isMainThread)
+        guard target != 0, target == panel.token.windowID, !own.contains(target) else { return nil }
+        panel.level = .normal
+        panel.order(.below, relativeTo: Int(target))
+        guard let id = UInt32(exactly: panel.windowNumber), id != 0, id != target,
+              let confirmed = read(own: (pid: ProcessInfo.processInfo.processIdentifier, windows: own.union([id])),
+                                   requiringOrderOf: requireCompleteOrder ? (target, id) : nil) else { return nil }
+        return (id, confirmed)
     }
 }

@@ -104,7 +104,7 @@ private final class MouseEventWithoutCGEvent: NSEvent {
         let surface = header.subviews[1]
         var calls: [String] = []
         var beganAt: [NSPoint] = []
-        header.onDragBegan = { beganAt.append($0); calls.append("begin") }
+        header.onDragBegan = { point, _ in beganAt.append(point); calls.append("begin") }
         header.onDragMoved = { calls.append("move") }
         header.onDragEnded = { _ in calls.append("end") }
         header.onMaximize = { calls.append("maximize") }
@@ -148,7 +148,7 @@ private final class MouseEventWithoutCGEvent: NSEvent {
         let start = window.convertPoint(toScreen: press.locationInWindow)
         var beginnings: [NSPoint] = []
         var releases: [NSPoint?] = []
-        header.onDragBegan = { beginnings.append($0) }
+        header.onDragBegan = { point, _ in beginnings.append(point) }
         header.onDragEnded = { releases.append($0) }
 
         surface.mouseDown(with: press)

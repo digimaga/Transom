@@ -83,13 +83,18 @@ final class FixtureWorkspace {
 }
 
 @MainActor final class HeaderPanel {
+    private var storedToken: WindowToken!
+    var token: WindowToken {
+        get { storedToken }
+        set { storedToken = newValue }
+    }
     let headerView = FixtureHeaderView()
     var renderedAt: TimeInterval = 0
     var renderedFocused = false
     var unsafeCount = 0
     var orderRequestedAt: TimeInterval = 0
     var alphaValue: CGFloat = 1
-    func reveal() { isVisible = true }
+    func reveal() { alphaValue = 1; isVisible = true }
     func probe() { isVisible = false }
     var isVisible = true
     var targetFrame: Rect?
@@ -120,6 +125,7 @@ final class FixtureWorkspace {
 
 @MainActor final class DragCoordinator {
     var target: WindowToken?
+    var nativeDragTarget: WindowToken?
     var onMoved: ((WindowToken) -> Void)?
     var pendingReleased = false
     func cancelReleasedPendingFocus() { if pendingReleased { cancel(); pendingReleased = false } }
@@ -172,6 +178,11 @@ final class FixtureWorkspace {
     static var describeCalls: [[UInt32]] = []
     static var events: [String] = []
     var confirmed: ServerSnapshot?
+    var nativeOrderCalls = 0
+    func orderSnapshot(_ panel: HeaderPanel, own: Set<UInt32>) -> ServerSnapshot? {
+        nativeOrderCalls += 1
+        return order(panel, behind: panel.token.windowID)
+    }
     func order(_ panel: HeaderPanel, behind target: UInt32) -> ServerSnapshot? {
         Self.flushPendingTransaction()
         _ = Self.describe([target])
@@ -206,7 +217,7 @@ __TRACKER_BINDINGS__
     func status(_ message: String) { statusMessages.append(message) }
     func statusPlacement(_ applied: Rect, desired: Rect, success: String) { status(success) }
     func render() { renderCount += 1; productionRender() }
-    func makePanel(_ token: WindowToken) -> HeaderPanel { HeaderPanel() }
+    func makePanel(_ token: WindowToken) -> HeaderPanel { let panel = HeaderPanel(); panel.token = token; return panel }
     func updateStatusLine() {}
     func confirm(_ windows: [ServerWindow]) {
         server.confirmed = ServerSnapshot(windows: windows, readAt: ProcessInfo.processInfo.systemUptime)
@@ -226,7 +237,7 @@ __TRACKER_BINDINGS__
         metadata = ServerSnapshot(windows: windows, readAt: ProcessInfo.processInfo.systemUptime)
     }
     func setRunning(_ value: Bool) { running = value; trusted = value }
-    func setPanel(_ token: WindowToken, _ panel: HeaderPanel) { panels[token] = panel }
+    func setPanel(_ token: WindowToken, _ panel: HeaderPanel) { panel.token = token; panels[token] = panel }
     func setMenuTarget(_ token: WindowToken?) { menus.target = token }
     func setDragTarget(_ token: WindowToken?) { drag.target = token }
     func setQuarantine(_ value: TimeInterval) { quarantineUntil = value }
@@ -325,6 +336,24 @@ __CONTROLLER_METHODS__
     static func renderSnapshotCases() {
         let original = Rect(x: 100, y: 100, width: 400, height: 300)
         let moved = Rect(x: 100, y: 40, width: 400, height: 300)
+        for resized in [false, true] {
+            let (controller, _, token, panel) = setup(frame: original)
+            controller.drag.nativeDragTarget = token
+            panel.alphaValue = 0
+            let refreshed = Rect(x: 120, y: 120, width: resized ? 410 : 400, height: 300)
+            let header = window(UInt32(panel.windowNumber), Int32(ProcessInfo.processInfo.processIdentifier), original)
+            controller.confirm([window(token.windowID, token.pid, refreshed), header])
+            controller.render()
+            check(controller.server.nativeOrderCalls == 1, "native drag reads refreshed ordering")
+            check(panel.isVisible == !resized, "native drag rejects changed size")
+            if !resized {
+                check(panel.targetFrame == refreshed, "native drag follows refreshed frame")
+                check(panel.alphaValue == 1, "native drag reveals the previously transparent header")
+                let headerFrame = Geometry.externalHeader(for: refreshed, in: ScreenGeometry.screen)!
+                let expected = ScreenGeometry.current()!.appKit(Geometry.panelFrame(forHeader: headerFrame))
+                check(panel.frame == expected, "native drag positions the actual panel at the refreshed frame")
+            }
+        }
         for name in ["moved", "pid", "layer", "alpha", "missing", "unchanged"] {
             let (controller, _, token, panel) = setup(frame: original)
             let target: ServerWindow? = name == "missing" ? nil : ServerWindow(

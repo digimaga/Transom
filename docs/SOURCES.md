@@ -25,4 +25,12 @@
 - Menuwhere：独自のメニュー表示と選択・フォーカスに依存した項目の有効状態の干渉が、実用品でも課題になった例。
   https://manytricks.com/menuwhere/releasenotes/
 
+## Mac標準ドラッグの参照（確認日：2026-12-29）
+
+- WindowShift：非公開ドラッグ関数のABIと権限確認の参考。実行依存やソースの転用はない。
+  https://github.com/n14395/window-shift/blob/fef316b5b778dd75379b465a221938db5caae8e6/Sources/WindowShift/SkyLight.swift#L24-L65
+  https://github.com/n14395/window-shift/blob/fef316b5b778dd75379b465a221938db5caae8e6/Sources/WindowShift/Permissions.swift#L7-L14
+- Appleサポート：画面収録とシステムオーディオ録音の権限設定。
+  https://support.apple.com/ja-jp/guide/mac-help/mchld6aa7d23/27/mac/27
+
 作成時に利用したソースを将来そのまま引用・取り込みする場合は、その時点のライセンスと必要な表示を別途確認する。参照したという理由だけでそれらの著作権表示をこの独自コードの著作権表示へ置き換えない。

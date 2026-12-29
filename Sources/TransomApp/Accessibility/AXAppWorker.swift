@@ -268,7 +268,7 @@ final class AXAppWorker {
     /// Between thorough checks of one drag: the exact window ID, its app-local focused window,
     /// and the system-wide frontmost app. The activation notification may not have cancelled the
     /// drag yet, so app-local focus alone cannot authorize another position write.
-    private func validateDragTarget(_ token: WindowToken) throws -> Record {
+    func validateDragTarget(_ token: WindowToken) throws -> Record {
         let record = try exactRecord(token)
         let focused = AX.element(try AX.value(application, kAXFocusedWindowAttribute))
         guard let focused, CFEqual(focused, record.element) else {

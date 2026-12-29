@@ -103,3 +103,10 @@
 /* WU-C */
 "色を保存できませんでした。" = "Could not save the color.";
 "ログイン時に起動（承認待ち）" = "Launch at Login (Approval Required)";
+
+/* Native window drag preference */
+"Mac標準の方法でドラッグ（試験的）" = "Drag Using the Native Mac Method (Experimental)";
+"画面収録の許可が必要です" = "Screen Recording Permission Required";
+"この機能には、macOSの「画面収録とシステムオーディオ録音」の許可が必要です。Transomは画面や音声を取得・保存しません。許可を変更した後は、Transomの再起動が必要になる場合があります。" = "This feature requires macOS Screen & System Audio Recording permission. Transom does not capture or save your screen or audio. You may need to restart Transom after changing permission.";
+"許可手順に進む" = "Continue to Permission";
+"キャンセル" = "Cancel";

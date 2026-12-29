@@ -1,5 +1,6 @@
 #include "TransomBridge.h"
 #include <dlfcn.h>
+#include <math.h>
 #include <pthread.h>
 
 // Independently written bridge. ABI reference links are in docs/SOURCES.md.
@@ -15,6 +16,7 @@ typedef int32_t (*WindowSublevelFn)(int, uint32_t);
 typedef CGError (*TransactionLevelFn)(CFTypeRef, uint32_t, int);
 
 static pthread_once_t once = PTHREAD_ONCE_INIT;
+static void *skyLight;
 static AXGetWindowFn getAXWindow;
 static MainConnectionFn mainConnection;
 static TransactionCreateFn createTransaction;
@@ -34,6 +36,7 @@ static void initialize(void) {
     // System frameworks only; handles intentionally live for the process lifetime.
     void *ax = dlopen("/System/Library/Frameworks/ApplicationServices.framework/Frameworks/HIServices.framework/HIServices", RTLD_LAZY | RTLD_LOCAL);
     void *sky = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY | RTLD_LOCAL);
+    skyLight = sky;
     getAXWindow = (AXGetWindowFn)loadSymbol(ax, "_AXUIElementGetWindow");
     mainConnection = (MainConnectionFn)loadSymbol(sky, "SLSMainConnectionID");
     createTransaction = (TransactionCreateFn)loadSymbol(sky, "SLSTransactionCreate");
@@ -47,6 +50,49 @@ static void initialize(void) {
 bool WBHasAXWindowID(void) {
     pthread_once(&once, initialize);
     return getAXWindow != NULL;
+}
+
+// ABI confirmed by the native drag trial. As with ordering, resolve it at runtime.
+typedef int32_t (*DragRelativeFn)(int32_t, uint32_t, CGPoint);
+static pthread_once_t dragOnce = PTHREAD_ONCE_INIT;
+static DragRelativeFn dragRelative;
+
+static void initializeDrag(void) {
+    pthread_once(&once, initialize);
+    dragRelative = (DragRelativeFn)loadSymbol(skyLight, "SLSDragWindowRelativeToMouse");
+}
+
+bool WBHasNativeDrag(void) {
+    pthread_once(&dragOnce, initializeDrag);
+    return mainConnection && dragRelative;
+}
+
+WBNativeDragButtons WBReadNativeDragButtons(void) {
+    const CGEventSourceStateID session = kCGEventSourceStateCombinedSessionState;
+    const uint32_t downs = CGEventSourceCounterForEventType(session, kCGEventLeftMouseDown);
+    const uint32_t ups = CGEventSourceCounterForEventType(session, kCGEventLeftMouseUp);
+    const bool held = CGEventSourceButtonState(session, kCGMouseButtonLeft);
+    return (WBNativeDragButtons){
+        .downs = downs,
+        .ups = ups,
+        .held = held && downs == CGEventSourceCounterForEventType(session, kCGEventLeftMouseDown) &&
+                       ups == CGEventSourceCounterForEventType(session, kCGEventLeftMouseUp),
+    };
+}
+
+WBNativeDragResult WBTryNativeDrag(uint32_t window, CGPoint offset, WBNativeDragButtons press,
+                                  WBNativeDragAuthorize authorize, void *context) {
+    if (!window || !press.held || !authorize || !isfinite(offset.x) || !isfinite(offset.y) || !WBHasNativeDrag()) {
+        return WBNativeDragNotInvoked;
+    }
+    const int32_t connection = mainConnection();
+    if (connection <= 0) return WBNativeDragNotInvoked;
+    const WBNativeDragButtons current = WBReadNativeDragButtons();
+    if (!current.held || current.downs != press.downs || current.ups != press.ups || !authorize(context)) {
+        return WBNativeDragNotInvoked;
+    }
+    // A failure code does not tell us whether this press was consumed.
+    return dragRelative(connection, window, offset) == 0 ? WBNativeDragAccepted : WBNativeDragInvoked;
 }
 AXError WBCopyAXWindowID(AXUIElementRef element, uint32_t *windowID) {
     pthread_once(&once, initialize);

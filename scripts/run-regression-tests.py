@@ -147,6 +147,7 @@ def controller_source(read):
             raise ValueError(f"Sources/TransomApp/App/AppController.swift: {error}") from error
     bodies = [controller_declaration("private func " + marker) for marker in methods]
     bodies.append(controller_declaration("private func render()").replace("func render()", "func productionRender()", 1))
+    bodies.append(controller_declaration("private func confirmNativePanel("))
     bodies.append(controller_declaration("@objc private func reserveFocused()"))
     bodies = [re.sub(r"\bNSEvent\b", "FixtureEvent", body) for body in bodies]
     storage_names = ["workers", "panels", "metadata", "enabled", "trusted", "running", "sleeping",
@@ -171,7 +172,7 @@ def controller_source(read):
     assembled = assembled.replace("__CONTROLLER_METHODS__", "\n\n".join(bodies))
     assembled = assembled.replace("__TRACKER_BINDINGS__", "\n".join(bindings))
     assembled = assembled.replace("NSRunningApplication", "FixtureApplication").replace("NSWorkspace", "FixtureWorkspace")
-    shared = [runtime[:runtime.index("struct ScreenGeometry {")], declaration(server, "struct ServerWindow {"),
+    shared = [runtime[:runtime.index("struct ScreenGeometry {")], read("Sources/TransomApp/WindowServer/NativeDragPanelPlacement.swift"), declaration(server, "struct ServerWindow {"),
               declaration(server, "struct ServerSnapshot {"), "@MainActor\n" + controller_declaration("private final class WorkerState")]
     return "import AppKit\nimport TransomCore\n" + "\n".join(shared) + "\n" + assembled
 
