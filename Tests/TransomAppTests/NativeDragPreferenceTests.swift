@@ -3,6 +3,52 @@ import Testing
 @testable import TransomApp
 
 @Suite(.serialized) @MainActor struct NativeDragPreferenceTests {
+    @Test func startupPreflightDoesNotChangeSettingAndDragRechecksPermission() throws {
+        let name = "Transom.NativeDragPreferenceTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(true, forKey: "useNativeWindowDrag")
+        var permitted = true
+        var checks = 0
+        let preference = NativeDragPreference(defaults: defaults, isSupported: { true },
+            hasPermission: { checks += 1; return permitted },
+            explainPermission: { Issue.record("Unexpected explanation"); return false },
+            requestPermission: { Issue.record("Unexpected request"); return false },
+            openSettings: { Issue.record("Unexpected Settings") })
+        #expect(checks == 1)
+        #expect(defaults.bool(forKey: "useNativeWindowDrag"))
+        permitted = false
+        #expect(!preference.isEnabledForDrag())
+        #expect(checks == 2)
+        #expect(!defaults.bool(forKey: "useNativeWindowDrag"))
+    }
+
+    @Test func startupWithDeniedPermissionOrUnsupportedEnvironmentDoesNotChangeSetting() throws {
+        let name = "Transom.NativeDragPreferenceTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(true, forKey: "useNativeWindowDrag")
+        var checks = 0
+        var supported = false
+        func makePreference() -> NativeDragPreference {
+            NativeDragPreference(defaults: defaults, isSupported: { supported },
+                hasPermission: { checks += 1; return false },
+                explainPermission: { Issue.record("Unexpected explanation"); return false },
+                requestPermission: { Issue.record("Unexpected request"); return false },
+                openSettings: { Issue.record("Unexpected Settings") })
+        }
+        _ = makePreference()
+        #expect(checks == 0)
+        #expect(defaults.bool(forKey: "useNativeWindowDrag"))
+        supported = true
+        let preference = makePreference()
+        #expect(checks == 1)
+        #expect(defaults.bool(forKey: "useNativeWindowDrag"))
+        preference.refresh()
+        #expect(checks == 2)
+        #expect(!defaults.bool(forKey: "useNativeWindowDrag"))
+    }
+
     @Test func offAndUnsupportedNeverCheckPermission() throws {
         let name = "Transom.NativeDragPreferenceTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: name))

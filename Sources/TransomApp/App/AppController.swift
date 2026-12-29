@@ -125,6 +125,7 @@ final class AppController: NSObject, NSMenuDelegate {
             MainRunLoop.perform { [weak self] in self?.requestMetadata() }
         }
         AXObserverHub.shared.onChange = { [weak self] pid in self?.dirtyApplications.insert(pid) }
+        AXObserverHub.shared.onDragContextChange = { [weak self] pid in self?.drag.cancelNativeRelease(pid: pid) }
         tracker.windowIDs = { [weak self] in self?.trackedWindowIDs() ?? [] }
         tracker.onFrames = { [weak self] frames in self?.follow(frames) }
         observeWorkspace()
@@ -148,6 +149,7 @@ final class AppController: NSObject, NSMenuDelegate {
         for (center, token) in notificationTokens { center.removeObserver(token) }
         notificationTokens.removeAll()
         AXObserverHub.shared.onChange = nil
+        AXObserverHub.shared.onDragContextChange = nil
     }
     private func observeWorkspace() {
         let workspace = NSWorkspace.shared.notificationCenter
@@ -230,15 +232,17 @@ final class AppController: NSObject, NSMenuDelegate {
                                           .rightMouseDown, .rightMouseDragged, .rightMouseUp,
                                           .otherMouseDown, .otherMouseDragged, .otherMouseUp]
         globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
-            MainActor.assumeIsolated { self?.recordMouseInteraction(event.type) }
+            MainActor.assumeIsolated { self?.recordMouseInteraction(event) }
         }
         localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
-            MainActor.assumeIsolated { self?.recordMouseInteraction(event.type) }
+            MainActor.assumeIsolated { self?.recordMouseInteraction(event) }
             return event
         }
     }
-    private func recordMouseInteraction(_ type: NSEvent.EventType) {
+    private func recordMouseInteraction(_ event: NSEvent) {
         guard running else { return }
+        drag.recordNativeReleaseInput(event)
+        let type = event.type
         if type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown {
             drag.cancelReleasedPendingFocus()
         }
@@ -580,9 +584,13 @@ final class AppController: NSObject, NSMenuDelegate {
             let preferNativeBeforeFocus = nativeRequest != nil
                 && NSWorkspace.shared.frontmostApplication?.processIdentifier == token.pid
                 && self.snapshot(for: token)?.focused == true
+            let releaseCorrection = preferNativeBeforeFocus ? nativeRequest.flatMap {
+                self.nativeReleaseCorrection(event: event, request: $0, frame: frame, geometry: geometry, token: token)
+            } : nil
             self.drag.begin(token: token, worker: worker, frame: frame,
                             initialMouse: geometry.globalMouse(at: mouseDownPoint),
-                            nativeRequest: nativeRequest, preferNativeBeforeFocus: preferNativeBeforeFocus) { [weak self, weak panel] in
+                            nativeRequest: nativeRequest, preferNativeBeforeFocus: preferNativeBeforeFocus,
+                            releaseCorrection: releaseCorrection) { [weak self, weak panel] in
                 guard let self, let panel else { return false }
                 return self.canHandoffDrag(panel, originalFrame: frame)
             }
@@ -603,6 +611,28 @@ final class AppController: NSObject, NSMenuDelegate {
         panel.headerView.onExclude = { [weak self] in self?.exclude(token) }
         return panel
     }
+    private func nativeReleaseCorrection(event: NSEvent, request: NativeDragRequest, frame: Rect,
+                                         geometry: ScreenGeometry, token: WindowToken) -> NativeDragRelease? {
+        guard event.clickCount == 1, NSEvent.pressedMouseButtons == 1,
+              let press = NativeDragReleaseSample(event: event),
+              AXObserverHub.shared.hasObserver(pid: token.pid),
+              let visible = geometry.visibleFrames.first(where: { $0.contains(frame) }) else { return nil }
+        // Keep the original window, final window and pointer away from system tiling zones.
+        let margin = 48.0
+        let interior = Rect(x: visible.x + margin, y: visible.y + margin,
+                            width: visible.width - 2 * margin, height: visible.height - 2 * margin)
+        guard interior.isValid else { return nil }
+        return NativeDragRelease(press: press, request: request, origin: frame, viewport: interior) { [weak self] in
+            guard let self, self.valid(token), self.nativeDragPreference.isEnabledForDrag(),
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == token.pid,
+                  ScreenGeometry.current()?.visibleFrames == geometry.visibleFrames else { return false }
+            WindowServer.flushPendingTransaction()
+            guard let actual = WindowServer.describe([token.windowID]).first else { return false }
+            return actual.id == token.windowID && actual.pid == token.pid && actual.layer == 0 &&
+                actual.alpha == 1 && actual.frame == frame
+        }
+    }
+
     private func canHandoffDrag(_ panel: HeaderPanel, originalFrame: Rect) -> Bool {
         let token = panel.token
         guard panels[token] === panel, valid(token), panel.isVisible, panel.alphaValue == 1,

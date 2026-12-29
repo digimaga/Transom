@@ -41,7 +41,7 @@ final class DragCoordinator {
         }
     }
 
-    private final class Session {
+    @MainActor private final class Session {
         enum Phase { case awaitingFocus, awaitingFirstMove, tracking }
 
         let id = UUID()
@@ -69,6 +69,7 @@ final class DragCoordinator {
         let authorization = NativeDragAuthorization()
         var phase = Phase.waiting
         var pressEndedAt: TimeInterval?
+        var releaseCorrection: NativeDragRelease?
 
         init(request: NativeDragRequest, prepare: @escaping () -> Bool) {
             self.request = request
@@ -90,6 +91,7 @@ final class DragCoordinator {
     private let activate: (WindowToken) -> Bool
     private let clock: () -> TimeInterval
     private let readNativeButtons: @Sendable () -> WBNativeDragButtons
+    private let scheduleReleaseCheck: NativeDragRelease.Scheduler
     private var lastNativePress: UInt32?
     private static let releaseTimeout: TimeInterval = 3
     init(makePermit: @escaping () -> OperationPermit = { OperationPermit(lifetime: 180) },
@@ -98,11 +100,15 @@ final class DragCoordinator {
              _ = app.activate()
              return true
          }, clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
-         readNativeButtons: @escaping @Sendable () -> WBNativeDragButtons = { WBReadNativeDragButtons() }) {
+         readNativeButtons: @escaping @Sendable () -> WBNativeDragButtons = { WBReadNativeDragButtons() },
+         scheduleReleaseCheck: @escaping NativeDragRelease.Scheduler = { delay, check in
+             DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: check)
+         }) {
         self.makePermit = makePermit
         self.activate = activate
         self.clock = clock
         self.readNativeButtons = readNativeButtons
+        self.scheduleReleaseCheck = scheduleReleaseCheck
     }
     /// Height of the external header; a drag keeps this much of the bar reachable on the target screen.
     var headerHeight = Geometry.headerHeight
@@ -123,6 +129,11 @@ final class DragCoordinator {
             }
             if !native.request.isHeld(in: current) {
                 native.authorization.cancel()
+                if native.phase == .validating || native.phase == .accepted,
+                   session.permit.isValid(), native.releaseCorrection?.mayWaitForRelease(at: clock(), buttons: current) == true {
+                    native.pressEndedAt = native.pressEndedAt ?? clock()
+                    return
+                }
                 if native.phase == .accepted || native.authorization.isTracking { cancel(); return }
                 // An unsuccessful handoff normally gets the original AppKit mouse-up. Give it a
                 // chance to deliver the exact release point before clearing a missing mouse-up.
@@ -141,6 +152,7 @@ final class DragCoordinator {
 
     func cancel() {
         guard let session else { return }
+        cancelNativeRelease()
         session.native?.authorization.cancel()
         session.permit.cancel()
         self.session = nil
@@ -148,12 +160,13 @@ final class DragCoordinator {
     }
     func begin(token: WindowToken, worker: any DragWorker, frame: Rect, initialMouse: Point,
                nativeRequest: NativeDragRequest? = nil, preferNativeBeforeFocus: Bool = false,
-               prepareNative: @escaping () -> Bool = { true }) {
+               releaseCorrection: NativeDragRelease? = nil, prepareNative: @escaping () -> Bool = { true }) {
         if let nativeRequest, nativeRequest.buttons.downs == lastNativePress { return }
         cancel()
         let session = Session(token: token, worker: worker, origin: frame, mouse: initialMouse, permit: makePermit())
         if let nativeRequest, worker is any NativeDragWorker {
             session.native = NativeHandoff(request: nativeRequest, prepare: prepareNative)
+            if preferNativeBeforeFocus { session.native?.releaseCorrection = releaseCorrection }
         }
         self.session = session
         if preferNativeBeforeFocus, session.native != nil {
@@ -210,9 +223,14 @@ final class DragCoordinator {
         guard let session, !session.released else { return }
         session.released = true
         session.native?.authorization.cancel()
-        if session.native?.authorization.isTracking == true { cancel(); return }
         session.releasedAt = clock()
         if session.hasDragged, let point { session.destinations.offer(point) }
+
+        if let native = session.native, native.releaseCorrection?.release != nil {
+            if native.phase == .accepted { finishNativeRelease(session, native: native); return }
+            if native.phase == .validating { return }
+        }
+        if session.native?.authorization.isTracking == true { cancel(); return }
         pump()
     }
     private func startTracking(_ session: Session, wasRaised: Bool) {
@@ -263,16 +281,18 @@ final class DragCoordinator {
         case .fallback: return false
         case .validating: return true
         case .accepted:
-            if session.released { cancel() }
+            if session.released || native.releaseCorrection?.release != nil { finishNativeRelease(session, native: native) }
             return true
         case .waiting: break
         }
         guard !session.released, native.authorization.isValid else {
+            cancelNativeRelease()
             native.phase = .fallback
             return false
         }
         guard session.destinations.hasPending else { return true }
         guard let worker = session.worker as? any NativeDragWorker, native.prepare() else {
+            cancelNativeRelease()
             native.phase = .fallback
             return false
         }
@@ -281,11 +301,21 @@ final class DragCoordinator {
         worker.handoffDrag(session.token, request: native.request, authorization: native.authorization) { [weak self, weak session] result in
             guard let self, let session, self.session?.id == session.id else { return }
             switch (try? result.get()) ?? WBNativeDragNotInvoked {
-            case WBNativeDragNotInvoked: native.phase = .fallback
+            case WBNativeDragNotInvoked:
+                self.cancelNativeRelease()
+                native.phase = .fallback
             case WBNativeDragAccepted:
                 native.phase = .accepted
                 self.startTracking(session, wasRaised: false)
-                if !native.request.isHeld(in: self.readNativeButtons()) { self.cancel(); return }
+                let current = self.readNativeButtons()
+                if !native.request.isHeld(in: current) {
+                    if native.releaseCorrection?.release != nil {
+                        self.finishNativeRelease(session, native: native)
+                    } else if native.releaseCorrection?.mayWaitForRelease(at: self.clock(), buttons: current) != true {
+                        self.cancel()
+                    }
+                    return
+                }
                 self.onNativeAccepted?(session.token)
             default:
                 self.cancel()
@@ -294,5 +324,53 @@ final class DragCoordinator {
             self.pump()
         }
         return true
+    }
+
+    func recordNativeReleaseInput(_ event: NSEvent) {
+        guard session?.native?.releaseCorrection != nil else { return }
+        switch event.type {
+        case .leftMouseDragged, .leftMouseUp:
+            recordNativeReleaseSample(NativeDragReleaseSample(event: event))
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+            cancelNativeRelease()
+        default:
+            break
+        }
+    }
+
+    func recordNativeReleaseSample(_ sample: NativeDragReleaseSample?) {
+        guard let session, let native = session.native, let correction = native.releaseCorrection else { return }
+        guard let sample, correction.record(sample) else { cancelNativeRelease(); return }
+        if correction.release != nil, native.phase == .accepted { finishNativeRelease(session, native: native) }
+    }
+
+    func cancelNativeRelease(pid: Int32? = nil) {
+        guard let session, pid == nil || session.token.pid == pid, let native = session.native else { return }
+        native.releaseCorrection?.writePermit?.cancel()
+        native.releaseCorrection = nil
+    }
+
+    private func finishNativeRelease(_ session: Session, native: NativeHandoff) {
+        guard let correction = native.releaseCorrection, let release = correction.release,
+              let worker = session.worker as? any NativeDragReleaseWorker else { cancel(); return }
+        guard correction.writePermit == nil else { return }
+        guard session.permit.isValid(), let permit = correction.prepareWrite(for: release) else { cancel(); return }
+        session.released = true
+        native.pressEndedAt = release.time
+        native.authorization.cancel()
+        correction.checkStableOrigin(after: release, permit: permit, clock: clock, schedule: scheduleReleaseCheck) {
+            [weak self, weak session, weak correction] stable in
+            guard let self, let session, self.session === session else { return }
+            guard stable, let correction, session.native?.releaseCorrection === correction,
+                  session.permit.isValid(), permit.isValid(now: self.clock()) else { self.cancel(); return }
+            let sessionPermit = session.permit
+            worker.finishNativeDragAtRelease(session.token, origin: correction.origin, point: release.point, permit: permit,
+                                             inputUnchanged: { sessionPermit.isValid() && release.inputUnchanged() }) {
+                [weak self, weak session] result in
+                guard let self, let session, self.session === session else { return }
+                if case .success(true) = result { self.onMoved?(session.token) }
+                self.cancel()
+            }
+        }
     }
 }

@@ -34,6 +34,11 @@ import CoreGraphics
         self.requestPermission = requestPermission
         self.openSettings = openSettings
         super.init()
+        // Pay the first permission query's setup cost before the first drag.
+        // Never cache permission: both the menu and the actual handoff recheck it.
+        if defaults.bool(forKey: Self.key) && isSupported() {
+            _ = hasPermission()
+        }
     }
 
     func isEnabledForDrag() -> Bool {

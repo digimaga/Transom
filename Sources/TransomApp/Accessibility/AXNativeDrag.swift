@@ -3,7 +3,7 @@ import ApplicationServices
 import TransomBridge
 import TransomCore
 
-extension AXAppWorker: NativeDragWorker {
+extension AXAppWorker: NativeDragReleaseWorker {
     func handoffDrag(_ token: WindowToken, request: NativeDragRequest, authorization: NativeDragAuthorization,
                      completion: @escaping @MainActor (Result<WBNativeDragResult, Error>) -> Void) {
         submit({ worker in
@@ -23,6 +23,22 @@ extension AXAppWorker: NativeDragWorker {
             }
             authorization.finish(result)
             return result
+        }, completion: completion)
+    }
+
+    func finishNativeDragAtRelease(_ token: WindowToken, origin: Rect, point: Point, permit: OperationPermit,
+                                   inputUnchanged: @escaping @Sendable () -> Bool,
+                                   completion: @escaping @MainActor (Result<Bool, Error>) -> Void) {
+        submit({ worker in
+            guard permit.isValid(), inputUnchanged(), worker.matchesCurrentProcess(),
+                  AXIsProcessTrusted(), CGPreflightScreenCaptureAccess(),
+                  let record = try? worker.validateFocus(token), AX.settable(record.element, kAXPositionAttribute),
+                  try AX.frame(record.element) == origin,
+                  let current = try? worker.validateDragTarget(token), CFEqual(record.element, current.element),
+                  try AX.frame(current.element) == origin, worker.lifetime.isValid(),
+                  worker.matchesCurrentProcess(), inputUnchanged(), permit.commitOnce() else { return false }
+            try AX.setPosition(current.element, point)
+            return true
         }, completion: completion)
     }
 
