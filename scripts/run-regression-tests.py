@@ -214,12 +214,8 @@ def swift_fixture_sources(suite, directory, read):
                         + "\n" + menu_children + "\n}\n")
         files.append(path)
         for relative in ["Accessibility/AXAppWorker.swift", "Accessibility/AXMenuStore.swift", "App/RuntimeModels.swift"]:
-            source = read("Sources/TransomApp/" + relative)
-            isolated = isolated_ax_source(source)
             path = directory / Path(relative).name
-            path.write_text(isolated, encoding="utf-8")
-            if path.name == "RuntimeModels.swift" and isolated != source:
-                gesture_runtime = source
+            path.write_text(isolated_ax_source(read("Sources/TransomApp/" + relative)), encoding="utf-8")
             files.append(path)
         files += [ROOT / "Tests/Regression/AccessibilityFixture.swift", ROOT / "Tests/Regression/AccessibilityTests.swift"]
     elif suite == "controller":
@@ -232,8 +228,14 @@ def swift_fixture_sources(suite, directory, read):
         path = directory / "HeaderView.swift"
         path.write_text(read("Sources/TransomApp/Header/HeaderView.swift"), encoding="utf-8")
         runtime = directory / "RuntimeModels.swift"
+        runtime_source = "Sources/TransomApp/App/RuntimeModels.swift"
+        source = read(runtime_source)
         if not runtime.exists():
-            runtime.write_text(read("Sources/TransomApp/App/RuntimeModels.swift"), encoding="utf-8")
+            runtime.write_text(source, encoding="utf-8")
+        elif runtime.read_text(encoding="utf-8") != source:
+            # The accessibility compiler may still be reading its isolated copy.
+            gesture_runtime = source
+            runtime = ROOT / runtime_source
         files = [path, runtime, ROOT / "Tests/Regression/GestureTests.swift"]
     else:
         path = directory / "Menu.swift"
@@ -271,56 +273,43 @@ def main():
 
     print(f"Regression evidence: {output}", flush=True)
     selected = ["accessibility", "controller", "menu", "gesture", "shell"] if arguments.suite == "all" else [arguments.suite]
-    if any(suite != "shell" for suite in selected):
+    swift_suites = [suite for suite in selected if suite != "shell"]
+    swiftc = ["xcrun", "swiftc", "-swift-version", "5", "-whole-module-optimization"]
+    if swift_suites:
         core = sorted((ROOT / "Sources/TransomCore").glob("*.swift"))
         for path in core:
             read(str(path.relative_to(ROOT)))
-        run(["xcrun", "swiftc", "-swift-version", "5", "-emit-library", "-emit-module", "-module-name", "TransomCore",
+        run([*swiftc, "-emit-library", "-emit-module", "-module-name", "TransomCore",
              *map(str, core), "-emit-module-path", str(output / "TransomCore.swiftmodule"),
              "-o", str(output / "libTransomCore.dylib")], ROOT, output / "core-build.log")
-    commands = {}
-    generation_errors = {}
-    gesture_runtime = None
-    for suite in selected:
-        if suite == "shell":
-            continue
-        try:
-            files, original_runtime = swift_fixture_sources(suite, output, read)
-        except Exception as error:
-            generation_errors[suite] = error
-            break
-        if original_runtime is not None:
-            gesture_runtime = original_runtime
-        commands[suite] = ["xcrun", "swiftc", "-swift-version", "5", "-parse-as-library",
-                           "-I", str(output), "-L", str(output), "-lTransomCore",
-                           "-Xlinker", "-rpath", "-Xlinker", str(output),
-                           *map(str, files), "-o", str(output / suite)]
-
-    builds = {}
+    builds = []
+    generation_error = None
     with ThreadPoolExecutor(max_workers=2) as compiler:
-        for suite, command in commands.items():
-            # An AX substitution requires restoring the original before the gesture build.
-            if suite == "gesture" and gesture_runtime is not None:
-                continue
-            builds[suite] = compiler.submit(run, command, ROOT, output / (suite + "-build.log"))
+        for suite in swift_suites:
+            try:
+                files, gesture_runtime = swift_fixture_sources(suite, output, read)
+            except Exception as error:
+                generation_error = error
+                break
+            command = [*swiftc, "-parse-as-library", "-I", str(output), "-L", str(output), "-lTransomCore",
+                       "-Xlinker", "-rpath", "-Xlinker", str(output), *map(str, files), "-o", str(output / suite)]
+            build = compiler.submit(run, command, ROOT, output / (suite + "-build.log"))
+            builds.append((suite, build, gesture_runtime))
 
     # Report generation, build, and test failures in suite order. Run fixtures serially.
-    for suite in selected:
-        if suite == "shell":
-            read("scripts/verify.sh")
-            shell_regression(output)
-            continue
-        if suite in generation_errors:
-            raise generation_errors[suite]
-        if suite in builds:
-            builds[suite].result()
-        else:
+    for suite, build, gesture_runtime in builds:
+        if gesture_runtime is not None:
             (output / "RuntimeModels.swift").write_text(gesture_runtime, encoding="utf-8")
-            run(commands[suite], ROOT, output / (suite + "-build.log"))
+        build.result()
         binary = output / suite
         result = run([str(binary)], ROOT, output / (suite + "-results.log"))
         check_result(suite, result)
         print(result, end="", flush=True)
+    if generation_error is not None:
+        raise generation_error
+    if "shell" in selected:
+        read("scripts/verify.sh")
+        shell_regression(output)
     (output / "source-hashes.json").write_text(json.dumps(sources, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     print("Regression fixtures passed; live AX and GUI acceptance are separate.", flush=True)
 
