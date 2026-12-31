@@ -665,45 +665,7 @@ final class AppController: NSObject, NSMenuDelegate {
     }
     /// Windows-style maximize: fill the usable screen area below the header; pressing again restores the
     /// frame recorded here. This is the explicit user command that authorizes moving/resizing this window.
-    private func toggleMaximize(_ token: WindowToken) {
-        cancelPendingActivation()
-        cancelPendingPlacement()
-        guard valid(token), let worker = worker(for: token),
-              let actual = metadata?.byID[token.windowID]?.frame,
-              let geometry = ScreenGeometry.current(),
-              let screen = Geometry.bestScreen(for: actual, visibleFrames: geometry.visibleFrames),
-              let maximized = Geometry.maximizedFrame(in: screen, headerHeight: barHeight) else {
-            status(NSLocalizedString("このウィンドウは最大化できません。",
-                                      comment: "Status: the target window can't be maximized"))
-            return
-        }
-        menus.cancel(); drag.cancel()
-        let history = restoreFrames[token]
-        let restoring = actual.approximatelyEquals(maximized, tolerance: 2) || history?.matches(actual) == true
-        guard let desired = restoring ? history?.restorationFrame(from: actual) : maximized else {
-            status(NSLocalizedString("元のサイズが記録されていないため戻せません。ドラッグで調整してください。",
-                                      comment: "Status: no recorded size to restore to"))
-            return
-        }
-        reposition(token, worker: worker, actual: actual, desired: desired) { [weak self] result in
-            guard let self else { return }
-            switch result {
-            case .success(let applied):
-                self.restoreFrames[token] = restoring ? nil : MaximizeHistory(original: actual, applied: applied)
-                self.statusPlacement(applied, desired: desired, success: restoring
-                    ? NSLocalizedString("元のサイズに戻しました。", comment: "Status: window restored to its original size")
-                    : NSLocalizedString("最大化しました。", comment: "Status: window maximized"))
-            case .failure(let error): self.status(error.localizedDescription)
-            }
-            self.dirtyApplications.insert(token.pid)
-            self.fastPollUntil = ProcessInfo.processInfo.systemUptime + 0.3
-            self.requestMetadata()
-        }
-    }
-    /// Windows-style vertical maximize from a double-click on the bar's top edge: the window keeps its
-    /// x and width and stretches from just below the bar to the bottom of the usable screen area.
-    /// Pressing it again restores the frame recorded here, like the maximize button.
-    private func toggleVerticalMaximize(_ token: WindowToken) {
+    private func toggleMaximize(_ token: WindowToken, verticalOnly: Bool = false) {
         cancelPendingActivation()
         cancelPendingPlacement()
         guard valid(token), let worker = worker(for: token),
@@ -716,12 +678,13 @@ final class AppController: NSObject, NSMenuDelegate {
             return
         }
         menus.cancel(); drag.cancel()
-        let vertical = Rect(x: actual.x, y: filled.y, width: actual.width, height: filled.height)
-        let history = verticalRestoreFrames[token]
-        let restoring = actual.approximatelyEquals(vertical, tolerance: 2) || history?.matches(actual, verticalOnly: true) == true
-        // Restoring changes only the vertical axis, including after a horizontal drag or resize.
-        let restored = history?.restorationFrame(from: actual, verticalOnly: true)
-        guard let desired = restoring ? restored : vertical else {
+        let maximized = verticalOnly
+            ? Rect(x: actual.x, y: filled.y, width: actual.width, height: filled.height)
+            : filled
+        let history = verticalOnly ? verticalRestoreFrames[token] : restoreFrames[token]
+        let restoring = actual.approximatelyEquals(maximized, tolerance: 2)
+            || history?.matches(actual, verticalOnly: verticalOnly) == true
+        guard let desired = restoring ? history?.restorationFrame(from: actual, verticalOnly: verticalOnly) : maximized else {
             status(NSLocalizedString("元のサイズが記録されていないため戻せません。ドラッグで調整してください。",
                                       comment: "Status: no recorded size to restore to"))
             return
@@ -730,16 +693,26 @@ final class AppController: NSObject, NSMenuDelegate {
             guard let self else { return }
             switch result {
             case .success(let applied):
-                self.verticalRestoreFrames[token] = restoring ? nil : MaximizeHistory(original: actual, applied: applied)
-                self.statusPlacement(applied, desired: desired, success: restoring
-                    ? NSLocalizedString("元のサイズに戻しました。", comment: "Status: window restored to its original size")
-                    : NSLocalizedString("上下いっぱいに広げました。", comment: "Status: window expanded to full height"))
+                let history = restoring ? nil : MaximizeHistory(original: actual, applied: applied)
+                if verticalOnly { self.verticalRestoreFrames[token] = history }
+                else { self.restoreFrames[token] = history }
+                let success = if restoring {
+                    NSLocalizedString("元のサイズに戻しました。", comment: "Status: window restored to its original size")
+                } else if verticalOnly {
+                    NSLocalizedString("上下いっぱいに広げました。", comment: "Status: window expanded to full height")
+                } else {
+                    NSLocalizedString("最大化しました。", comment: "Status: window maximized")
+                }
+                self.statusPlacement(applied, desired: desired, success: success)
             case .failure(let error): self.status(error.localizedDescription)
             }
             self.dirtyApplications.insert(token.pid)
             self.fastPollUntil = ProcessInfo.processInfo.systemUptime + 0.3
             self.requestMetadata()
         }
+    }
+    private func toggleVerticalMaximize(_ token: WindowToken) {
+        toggleMaximize(token, verticalOnly: true)
     }
     /// The context-menu counterpart of "reserve space": the same explicit user command for ONE window,
     /// run on the bar it was chosen from rather than the frontmost window.
