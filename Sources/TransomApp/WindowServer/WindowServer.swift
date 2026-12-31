@@ -119,8 +119,7 @@ final class WindowServer {
         return rows.compactMap(ServerWindow.init(row:))
     }
     /// Puts the panel directly BEHIND its target with AppKit's public relative order. The target then hides
-    /// the panel's backfill band and leaves only the bar above the window visible. The private SkyLight
-    /// transaction (WBOrderAboveWindow) is not used: it orders above, and it failed on macOS 26 anyway.
+    /// the panel's backfill band and leaves only the bar above the window visible.
     /// Flush and verify the resulting order in this same main-thread turn. A successful AppKit call
     /// alone does not prove the panel is safe to reveal; missing IDs or an intervening window fail.
     @discardableResult

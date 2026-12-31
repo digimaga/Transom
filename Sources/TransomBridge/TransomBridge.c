@@ -7,26 +7,12 @@
 // Function existence does not guarantee compatibility with a new macOS version.
 typedef AXError (*AXGetWindowFn)(AXUIElementRef, uint32_t *);
 typedef int (*MainConnectionFn)(void);
-typedef CFTypeRef (*TransactionCreateFn)(int);
-typedef CGError (*TransactionOrderFn)(CFTypeRef, uint32_t, int, uint32_t);
-typedef CGError (*TransactionCommitFn)(CFTypeRef, int);
-// Signature per yabai's extern.h: CGError SLSGetWindowLevel(int cid, uint32_t wid, int *level)
-typedef CGError (*WindowLevelFn)(int, uint32_t, int *);
-typedef int32_t (*WindowSublevelFn)(int, uint32_t);
-typedef CGError (*TransactionLevelFn)(CFTypeRef, uint32_t, int);
 
 static pthread_once_t once = PTHREAD_ONCE_INIT;
 static void *skyLight;
 static AXGetWindowFn getAXWindow;
 static MainConnectionFn mainConnection;
-static TransactionCreateFn createTransaction;
-static TransactionOrderFn orderTransaction;
-static TransactionCommitFn commitTransaction;
-static WindowLevelFn getLevel;
-static WindowSublevelFn getSublevel;
-static TransactionLevelFn setLevel;
-static TransactionLevelFn setSublevel;
-static int32_t lastError;
+static bool hasRelativeOrdering;
 
 static void *loadSymbol(void *handle, const char *name) {
     void *symbol = dlsym(RTLD_DEFAULT, name);
@@ -39,13 +25,15 @@ static void initialize(void) {
     skyLight = sky;
     getAXWindow = (AXGetWindowFn)loadSymbol(ax, "_AXUIElementGetWindow");
     mainConnection = (MainConnectionFn)loadSymbol(sky, "SLSMainConnectionID");
-    createTransaction = (TransactionCreateFn)loadSymbol(sky, "SLSTransactionCreate");
-    orderTransaction = (TransactionOrderFn)loadSymbol(sky, "SLSTransactionOrderWindow");
-    commitTransaction = (TransactionCommitFn)loadSymbol(sky, "SLSTransactionCommit");
-    getLevel = (WindowLevelFn)loadSymbol(sky, "SLSGetWindowLevel");
-    getSublevel = (WindowSublevelFn)loadSymbol(sky, "SLSGetWindowSubLevel");
-    setLevel = (TransactionLevelFn)loadSymbol(sky, "SLSTransactionSetWindowLevel");
-    setSublevel = (TransactionLevelFn)loadSymbol(sky, "SLSTransactionSetWindowSubLevel");
+    // Preserve the legacy capability report. AppKit handles panel ordering.
+    hasRelativeOrdering = mainConnection &&
+        loadSymbol(sky, "SLSTransactionCreate") &&
+        loadSymbol(sky, "SLSTransactionOrderWindow") &&
+        loadSymbol(sky, "SLSTransactionCommit") &&
+        loadSymbol(sky, "SLSGetWindowLevel") &&
+        loadSymbol(sky, "SLSGetWindowSubLevel") &&
+        loadSymbol(sky, "SLSTransactionSetWindowLevel") &&
+        loadSymbol(sky, "SLSTransactionSetWindowSubLevel");
 }
 bool WBHasAXWindowID(void) {
     pthread_once(&once, initialize);
@@ -102,32 +90,8 @@ AXError WBCopyAXWindowID(AXUIElementRef element, uint32_t *windowID) {
 }
 bool WBHasRelativeOrdering(void) {
     pthread_once(&once, initialize);
-    return mainConnection && createTransaction && orderTransaction && commitTransaction &&
-           getLevel && getSublevel && setLevel && setSublevel;
+    return hasRelativeOrdering;
 }
-int32_t WBOrderAboveWindow(uint32_t ownWindow, uint32_t targetWindow) {
-    if (!WBHasRelativeOrdering() || !ownWindow || !targetWindow) return -1;
-    const int cid = mainConnection();
-    if (cid <= 0) return -2;
-    int level = 0;
-    CGError error = getLevel(cid, targetWindow, &level);
-    // The app only supports ordinary layer-zero windows. Never escalate to secure/UI levels.
-    if (error != kCGErrorSuccess || level != 0) return -3;
-    CFTypeRef transaction = createTransaction(cid);
-    if (!transaction) return -4;
-    // Step-coded failures (-5..-8) so the Swift layer can report WHICH private call failed
-    // without exposing anything else. The raw CGError is kept in lastError.
-    int32_t code = 0;
-    error = setLevel(transaction, ownWindow, 0);
-    if (error != kCGErrorSuccess) code = -5;
-    if (code == 0) { error = setSublevel(transaction, ownWindow, getSublevel(cid, targetWindow)); if (error != kCGErrorSuccess) code = -6; }
-    if (code == 0) { error = orderTransaction(transaction, ownWindow, 1, targetWindow); if (error != kCGErrorSuccess) code = -7; }
-    if (code == 0) { error = commitTransaction(transaction, 0); if (error != kCGErrorSuccess) code = -8; }
-    CFRelease(transaction);
-    lastError = (int32_t)error;
-    return code;
-}
-int32_t WBLastOrderCGError(void) { return lastError; }
 CFArrayRef WBCopyOnScreenWindowIDs(void) {
     return CGWindowListCreate(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID);
 }
