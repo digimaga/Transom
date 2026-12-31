@@ -752,14 +752,12 @@ private enum AXRegression {
             context.application.fields[kAXWindowsAttribute] = [other.reference, context.window.reference] as NSArray
             _ = await scanned(context.worker)
             if failure == "attribute" { context.window.failedAttributes.insert(kAXChildrenAttribute) }
-            else { AXFixture.readHook = { key in if key == "children" { Thread.sleep(forTimeInterval: 0.9) } } }
+            else { AXFixture.readHook = { if $0 == "children" { ProcessInfo.processInfo.offset += 0.9 } } }
             let failedScan = await scanned(context.worker)
             if case .success(let scan) = failedScan {
                 check(scan.hidden.contains(context.token), "\(failure) hides uncertain sheet window")
                 if failure == "attribute" { check(scan.windows.contains { $0.token.windowID == 778 && !scan.hidden.contains($0.token) }, "other window continues") }
             } else { check(false, "\(failure) scan returns") }
-            AXFixture.readHook = nil
-            if failure == "budget" { AXFixture.readHook = { if $0 == "children" { Thread.sleep(forTimeInterval: 0.9) } } }
             let press = await pressed(context, permit: OperationPermit())
             check(failed(press) && actions() == 0, "\(failure) sheet uncertainty prevents press")
             AXFixture.readHook = nil
