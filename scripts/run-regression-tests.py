@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -42,13 +43,18 @@ def isolated_ax_source(source):
     return source
 
 
+class CommandFailed(RuntimeError):
+    def __init__(self, returncode, command, log):
+        super().__init__(f"exit {returncode}: {' '.join(map(str, command))}; {log}")
+        self.log = log
+
+
 def run(command, directory, log, environment=None):
     with log.open("w", encoding="utf-8") as output:
         result = subprocess.run(command, cwd=directory, env=environment,
                                 stdout=output, stderr=subprocess.STDOUT, timeout=180)
     if result.returncode:
-        print(log.read_text(encoding="utf-8"), file=sys.stderr)
-        raise RuntimeError(f"exit {result.returncode}: {' '.join(map(str, command))}; {log}")
+        raise CommandFailed(result.returncode, command, log)
     return log.read_text(encoding="utf-8")
 
 
@@ -177,6 +183,54 @@ def controller_source(read):
     return "import AppKit\nimport TransomCore\n" + "\n".join(shared) + "\n" + assembled
 
 
+def swift_fixture_sources(suite, directory, read):
+    files = []
+    gesture_runtime = None
+    if suite == "accessibility":
+        utilities = read("Sources/TransomApp/Accessibility/AXUtilities.swift")
+        budget_source = declaration(utilities, "final class AXBudget {")
+        sheet_source = declaration(utilities, "enum SheetPresence {")
+        sheet_method = declaration(utilities, "static func hasSheet(")
+        batch_type = declaration(utilities, "enum BatchValue {")
+        batch_method = declaration(utilities, "static func batchValue(")
+        menu_children = declaration(utilities, "static func menuChildren(")
+        path = directory / "SheetPresence.swift"
+        path.write_text("import Foundation\nimport ApplicationServices\nimport TransomCore\n" + budget_source + "\n" + sheet_source +
+                        "\nextension AX {\n" + batch_type + "\n" + batch_method + "\n" + sheet_method
+                        + "\n" + menu_children + "\n}\n")
+        files.append(path)
+        for relative in ["Accessibility/AXAppWorker.swift", "Accessibility/AXMenuStore.swift", "App/RuntimeModels.swift"]:
+            source = read("Sources/TransomApp/" + relative)
+            isolated = isolated_ax_source(source)
+            path = directory / Path(relative).name
+            path.write_text(isolated, encoding="utf-8")
+            if path.name == "RuntimeModels.swift" and isolated != source:
+                gesture_runtime = source
+            files.append(path)
+        files += [ROOT / "Tests/Regression/AccessibilityFixture.swift", ROOT / "Tests/Regression/AccessibilityTests.swift"]
+    elif suite == "controller":
+        path = directory / "Controller.swift"
+        path.write_text(controller_source(read), encoding="utf-8")
+        tracker = directory / "FrameTracker.swift"
+        tracker.write_text(read("Sources/TransomApp/WindowServer/FrameTracker.swift"), encoding="utf-8")
+        files = [path, tracker]
+    elif suite == "gesture":
+        path = directory / "HeaderView.swift"
+        path.write_text(read("Sources/TransomApp/Header/HeaderView.swift"), encoding="utf-8")
+        runtime = directory / "RuntimeModels.swift"
+        if not runtime.exists():
+            runtime.write_text(read("Sources/TransomApp/App/RuntimeModels.swift"), encoding="utf-8")
+        files = [path, runtime, ROOT / "Tests/Regression/GestureTests.swift"]
+    else:
+        path = directory / "Menu.swift"
+        source = read("Sources/TransomApp/Menu/MenuCoordinator.swift")
+        for name in ["NSMenuItem", "NSMenu", "NSMenuDelegate", "NSRunningApplication", "NSWorkspace"]:
+            source = re.sub(r"\b" + name + r"\b", "Fixture" + name.removeprefix("NS"), source)
+        path.write_text(source + "\n" + (ROOT / "Tests/Regression/MenuTests.swift").read_text(encoding="utf-8"), encoding="utf-8")
+        files = [path]
+    return files, gesture_runtime
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--suite", choices=["all", "accessibility", "controller", "menu", "gesture", "shell"], default="all")
@@ -210,55 +264,46 @@ def main():
         run(["xcrun", "swiftc", "-swift-version", "5", "-emit-library", "-emit-module", "-module-name", "TransomCore",
              *map(str, core), "-emit-module-path", str(output / "TransomCore.swiftmodule"),
              "-o", str(output / "libTransomCore.dylib")], ROOT, output / "core-build.log")
+    commands = {}
+    generation_errors = {}
+    gesture_runtime = None
+    for suite in selected:
+        if suite == "shell":
+            continue
+        try:
+            files, original_runtime = swift_fixture_sources(suite, output, read)
+        except Exception as error:
+            generation_errors[suite] = error
+            break
+        if original_runtime is not None:
+            gesture_runtime = original_runtime
+        commands[suite] = ["xcrun", "swiftc", "-swift-version", "5", "-parse-as-library",
+                           "-I", str(output), "-L", str(output), "-lTransomCore",
+                           "-Xlinker", "-rpath", "-Xlinker", str(output),
+                           *map(str, files), "-o", str(output / suite)]
+
+    builds = {}
+    with ThreadPoolExecutor(max_workers=2) as compiler:
+        for suite, command in commands.items():
+            # An AX substitution requires restoring the original before the gesture build.
+            if suite == "gesture" and gesture_runtime is not None:
+                continue
+            builds[suite] = compiler.submit(run, command, ROOT, output / (suite + "-build.log"))
+
+    # Report generation, build, and test failures in suite order. Run fixtures serially.
     for suite in selected:
         if suite == "shell":
             read("scripts/verify.sh")
             shell_regression(output)
             continue
-        files = []
-        if suite == "accessibility":
-            utilities = read("Sources/TransomApp/Accessibility/AXUtilities.swift")
-            budget_source = declaration(utilities, "final class AXBudget {")
-            sheet_source = declaration(utilities, "enum SheetPresence {")
-            sheet_method = declaration(utilities, "static func hasSheet(")
-            batch_type = declaration(utilities, "enum BatchValue {")
-            batch_method = declaration(utilities, "static func batchValue(")
-            menu_children = declaration(utilities, "static func menuChildren(")
-            path = output / "SheetPresence.swift"
-            path.write_text("import Foundation\nimport ApplicationServices\nimport TransomCore\n" + budget_source + "\n" + sheet_source +
-                            "\nextension AX {\n" + batch_type + "\n" + batch_method + "\n" + sheet_method
-                            + "\n" + menu_children + "\n}\n")
-            files.append(path)
-            for relative in ["Accessibility/AXAppWorker.swift", "Accessibility/AXMenuStore.swift", "App/RuntimeModels.swift"]:
-                source = read("Sources/TransomApp/" + relative)
-                source = isolated_ax_source(source)
-                path = output / Path(relative).name
-                path.write_text(source, encoding="utf-8")
-                files.append(path)
-            files += [ROOT / "Tests/Regression/AccessibilityFixture.swift", ROOT / "Tests/Regression/AccessibilityTests.swift"]
-        elif suite == "controller":
-            path = output / "Controller.swift"
-            path.write_text(controller_source(read), encoding="utf-8")
-            tracker = output / "FrameTracker.swift"
-            tracker.write_text(read("Sources/TransomApp/WindowServer/FrameTracker.swift"), encoding="utf-8")
-            files = [path, tracker]
-        elif suite == "gesture":
-            path = output / "HeaderView.swift"
-            path.write_text(read("Sources/TransomApp/Header/HeaderView.swift"), encoding="utf-8")
-            runtime = output / "RuntimeModels.swift"
-            runtime.write_text(read("Sources/TransomApp/App/RuntimeModels.swift"), encoding="utf-8")
-            files = [path, runtime, ROOT / "Tests/Regression/GestureTests.swift"]
+        if suite in generation_errors:
+            raise generation_errors[suite]
+        if suite in builds:
+            builds[suite].result()
         else:
-            path = output / "Menu.swift"
-            source = read("Sources/TransomApp/Menu/MenuCoordinator.swift")
-            for name in ["NSMenuItem", "NSMenu", "NSMenuDelegate", "NSRunningApplication", "NSWorkspace"]:
-                source = re.sub(r"\b" + name + r"\b", "Fixture" + name.removeprefix("NS"), source)
-            path.write_text(source + "\n" + (ROOT / "Tests/Regression/MenuTests.swift").read_text(encoding="utf-8"), encoding="utf-8")
-            files = [path]
+            (output / "RuntimeModels.swift").write_text(gesture_runtime, encoding="utf-8")
+            run(commands[suite], ROOT, output / (suite + "-build.log"))
         binary = output / suite
-        run(["xcrun", "swiftc", "-swift-version", "5", "-parse-as-library", "-I", str(output), "-L", str(output),
-             "-lTransomCore", "-Xlinker", "-rpath", "-Xlinker", str(output),
-             *map(str, files), "-o", str(binary)], ROOT, output / (suite + "-build.log"))
         result = run([str(binary)], ROOT, output / (suite + "-results.log"))
         check_result(suite, result)
         print(result, end="", flush=True)
@@ -267,4 +312,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except CommandFailed as error:
+        print(error.log.read_text(encoding="utf-8"), file=sys.stderr)
+        raise RuntimeError(str(error)) from None
