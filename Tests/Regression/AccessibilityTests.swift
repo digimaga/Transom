@@ -524,16 +524,21 @@ private enum AXRegression {
     @MainActor static func mainRunLoopCase() {
         let trackingMode = CFRunLoopMode(rawValue: RunLoop.Mode.eventTracking.rawValue as CFString)
         CFRunLoopAddCommonMode(CFRunLoopGetMain(), trackingMode)
-        var delivered = false
         var deliveredMode: String?
         var direct = false
-        RunLoop.main.perform(inModes: [.eventTracking]) { direct = true }
+        func stopWhenBothDelivered() {
+            if direct && deliveredMode != nil { CFRunLoopStop(CFRunLoopGetMain()) }
+        }
+        RunLoop.main.perform(inModes: [.eventTracking]) {
+            direct = true
+            stopWhenBothDelivered()
+        }
         MainRunLoop.perform {
-            delivered = true
             deliveredMode = CFRunLoopCopyCurrentMode(CFRunLoopGetMain())?.rawValue as String?
+            stopWhenBothDelivered()
         }
         _ = CFRunLoopRunInMode(trackingMode, 0.5, false)
-        check(direct && delivered && deliveredMode == RunLoop.Mode.eventTracking.rawValue,
+        check(direct && deliveredMode == RunLoop.Mode.eventTracking.rawValue,
               "MainRunLoop completion reaches event tracking common mode")
     }
 
