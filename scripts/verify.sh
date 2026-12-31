@@ -42,6 +42,9 @@ if missing:
   echo "macOS build and unit tests completed. GUI/AX/WindowServer still require manual tests."
 else
   swift test
-  while IFS= read -r source; do swiftc -frontend -parse "$source"; done < <(find Sources/TransomApp Sources/TransomLab -name '*.swift' -print)
+  # Keep the two main.swift entry points in separate compiler invocations.
+  for directory in Sources/TransomApp Sources/TransomLab; do
+    find "$directory" -name '*.swift' -exec swiftc -frontend -parse {} +
+  done
   echo "Linux validation: Core unit tests and Swift syntax only. NO macOS type-check/link/GUI test."
 fi
