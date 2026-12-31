@@ -63,7 +63,8 @@ def executable(path, content):
     path.chmod(0o755)
 
 
-def shell_regression(output):
+def shell_regression(output, read):
+    read("scripts/verify.sh")
     records = []
     for plugins_present in [False, True]:
         folder = output / ("plugin present" if plugins_present else "plugin absent")
@@ -133,8 +134,7 @@ else:
     (output / "shell-results.json").write_text(json.dumps(records, indent=2) + "\n", encoding="utf-8")
     result = "".join(f"CASE shell {record['plugins_present']}\n" for record in records)
     result += f"RESULT shell passed={len(records)} total={len(records)}\n"
-    check_result("shell", result)
-    print(result, end="", flush=True)
+    return result
 
 
 EXPECTED_CASES = {"menu": 12, "gesture": 2, "shell": 2}
@@ -282,9 +282,13 @@ def main():
         run([*swiftc, "-emit-library", "-emit-module", "-module-name", "TransomCore",
              *map(str, core), "-emit-module-path", str(output / "TransomCore.swiftmodule"),
              "-o", str(output / "libTransomCore.dylib")], ROOT, output / "core-build.log")
+    def run_swift(suite, build):
+        build.result()
+        return run([str(output / suite)], ROOT, output / (suite + "-results.log"))
+
     builds = []
     generation_error = None
-    with ThreadPoolExecutor(max_workers=2) as compiler:
+    with ThreadPoolExecutor(max_workers=2) as compiler, ThreadPoolExecutor(max_workers=2) as tests:
         for suite in swift_suites:
             try:
                 files, gesture_runtime = swift_fixture_sources(suite, output, read)
@@ -296,20 +300,22 @@ def main():
             build = compiler.submit(run, command, ROOT, output / (suite + "-build.log"))
             builds.append((suite, build, gesture_runtime))
 
-    # Report generation, build, and test failures in suite order. Run fixtures serially.
-    for suite, build, gesture_runtime in builds:
+        shell = None
+        if "shell" in selected and generation_error is None:
+            shell = tests.submit(shell_regression, output, read)
+        results = [(suite, tests.submit(run_swift, suite, build), runtime)
+                   for suite, build, runtime in builds]
+        if shell is not None:
+            results.append(("shell", shell, None))
+
+    for suite, pending, gesture_runtime in results:
         if gesture_runtime is not None:
             (output / "RuntimeModels.swift").write_text(gesture_runtime, encoding="utf-8")
-        build.result()
-        binary = output / suite
-        result = run([str(binary)], ROOT, output / (suite + "-results.log"))
+        result = pending.result()
         check_result(suite, result)
         print(result, end="", flush=True)
     if generation_error is not None:
         raise generation_error
-    if "shell" in selected:
-        read("scripts/verify.sh")
-        shell_regression(output)
     (output / "source-hashes.json").write_text(json.dumps(sources, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     print("Regression fixtures passed; live AX and GUI acceptance are separate.", flush=True)
 
