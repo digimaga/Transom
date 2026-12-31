@@ -2,15 +2,11 @@
 
 Transom 0.2.1（ビルド3）の配布先は [Apple Silicon用DMG](https://github.com/digimaga/Transom/releases/download/v0.2.1/Transom-0.2.1-arm64.dmg)。最新のビルド・自動テスト・実機確認の結果と条件は [検証記録](VALIDATION.md) を参照する。2026-12-12の監査54件の判定は [独立レビュー台帳](audit/review.md)、同日の個別実機確認は検証記録にある。
 
-この手順は現在のソースを対象とする。日付付きの結果と初回引き継ぎの記述は当時の履歴であり、現在の版の合格を示さない。新しい候補ごとに `VALIDATION.md` と `ACCEPTANCE.md` へ結果を記録する。
+版やOS、端末が変わったら下の手順で確認し、実施結果と未確認の範囲を [検証記録](VALIDATION.md) と [受入表](ACCEPTANCE.md) に記録する。
 
 ## 0. 現在地点
 
-2026-10-15追記：以下のLinux作成環境に関する説明は初回引き継ぎ時の記録。現在のMacビルド・テスト結果と実機で確認できた範囲は `docs/VALIDATION.md` の日付付き記録を参照する。新しいOS・端末では過去の実機合格を流用せず、下記手順で確認する。
-
-アプリ本体のソース、ビルド、テスト、検証用アプリは用意済み。ただしLinuxで作成したため、MacのSDKでの型チェック・リンク・GUI操作は未実施。まずビルド結果を確認し、必要なSDK差分を直す。これは既に完成・実証済みのAppKitアプリを運用へ載せる工程ではなく、実装済みの開発版を実機で検証して完成させる工程。
-
-0.2.1で大きなメニューの段階読み込み、ドラッグの追従改善、表示更新の軽量化を行った。試験的なMac標準ドラッグは既定オフで、有効化には画面収録とシステムオーディオ録音の追加許可が必要。以前にオンにした場合、起動時に画面収録の許可を照会して初回の準備を前倒しし、メニューと操作時にも再確認する。画面画像や音声の取得・保存はしない。対象窓の照合と明示的な入力を前提に、短いドラッグ後に元の枠で安定した場合だけ、解放座標へ一度補正する。Macが途中まで動かした場合は補正せず、補正が遅れて見える場合もある。詳細な検証条件は `ACCEPTANCE.md` を参照。
+試験的なMac標準ドラッグは既定オフ。使うには画面収録とシステムオーディオ録音の追加許可が必要で、画像や音声は取得・保存しない。短いドラッグの後、対象窓が元の枠で安定した場合だけ一度補正する。Macが途中まで動かした場合は補正しない。[許可と動作](../README.ja.md)・[確認条件](ACCEPTANCE.md)を参照。
 
 ## 1. Macで最初に実行する
 
@@ -23,7 +19,7 @@ bash scripts/build-app.sh
 open dist/Transom.app
 ```
 
-Swift 6未満なら対応するXcode／Command Line Toolsを用意する。XcodeのGUIで編集する場合は `open Package.swift`。`verify.sh` はMacではTransomとTransomLabをコンパイルする。Linuxで実施済みなのはCoreの34件だけなので、Macで最初の型エラーが出た場合はそのログから修正する。
+Swift 6未満なら対応するXcode／Command Line Toolsを用意する。XcodeのGUIで編集する場合は `open Package.swift`。`verify.sh` はMacではTransomとTransomLabをコンパイルする。
 
 `build-app.sh` の既定の出力先は `dist/Transom.app` で、`TRANSOM_OUTPUT_DIR` で変更できる。/Applicationsへのコピー、ログイン登録、SIP設定の変更は行わない。開発中は固定のパスから起動する。再ビルドする前に古いTransomを終了する。
 
@@ -81,8 +77,4 @@ cat "$HOME/Library/Application Support/TransomLab/events.log"
 
 ## 6. 作業を終える条件
 
-`ACCEPTANCE.md` のP0項目をすべて実施し、OS・CPU・Xcode・Swift版と結果を記録する。コンパイルだけ成功した場合は「ビルド確認済み」、GUI操作まで行った場合だけその項目を「実機確認済み」とする。CIファイルは同梱しているが、この環境から実行した事実はない。
-
-引き継ぎ用プロンプト例：
-
-> このリポジトリのAGENTS.mdとdocs/HANDOFF.md、REVIEW.md、VALIDATION.mdを読んでください。まずMac上でscripts/verify.shを実行してSDK/型エラーを修正し、次にTransomLabで同名2窓のメニュー操作を検証してください。Mac本来の操作部への重ね描き、IDの推定、AXPressの自動再試行は禁止です。未検証を確認済みと扱わず、実行した結果だけを記録してください。
+`ACCEPTANCE.md` のP0項目をすべて実施し、OS・CPU・Xcode・Swift版と結果を記録する。コンパイルだけ成功した場合は「ビルド確認済み」、GUI操作まで行った場合だけその項目を「実機確認済み」とする。元の操作部にバーを重ねず、窓IDを推定せず、AXPressを自動再試行しない。

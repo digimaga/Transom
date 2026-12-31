@@ -8,4 +8,4 @@
 
 過去の記録には、動的・大規模メニュー、多数窓の負荷、Mission ControlやStage Manager、複数画面などの未確認・限定確認が残っています。最新の実施範囲と新しい候補の判断は [検証結果](VALIDATION.md) と [受入表](ACCEPTANCE.md) を参照してください。
 
-監査本文中の当時の行番号は基準コミット `19141e54561887a4a2d8f3b90e9235889aed29cc` のものです。対応するリンクは保存した全文へ移しています。基準版は `git show 19141e54561887a4a2d8f3b90e9235889aed29cc:docs/REVIEW.md` で参照できます。
+監査本文中の当時の行番号は基準コミット `19141e54561887a4a2d8f3b90e9235889aed29cc` のものです。監査本文から参照する[旧引き継ぎ](https://github.com/digimaga/Transom/blob/19141e54561887a4a2d8f3b90e9235889aed29cc/docs/HANDOFF.md)と[旧受入表](https://github.com/digimaga/Transom/blob/19141e54561887a4a2d8f3b90e9235889aed29cc/docs/ACCEPTANCE.md)もこの版で確認してください。基準版は `git show 19141e54561887a4a2d8f3b90e9235889aed29cc:docs/REVIEW.md` で参照できます。
