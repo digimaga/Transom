@@ -90,11 +90,26 @@ def shell_regression(output):
         executable(shims / "uname", '#!/bin/bash\nprintf "%s\\n" Darwin\n')
         executable(shims / "xcrun", f'''#!{sys.executable}
 import json, os, sys
+from pathlib import Path
+
+args = sys.argv[1:]
+products = ["Transom", "TransomLab"]
+bin_path = Path.cwd() / ".build" / "debug"
 with open(os.environ["TRANSOM_TEST_COMMANDS"], "a", encoding="utf-8") as output:
-    output.write(json.dumps(sys.argv[1:]) + "\\n")
-if sys.argv[1:] == ["--find", "swift"]:
+    output.write(json.dumps(args) + "\\n")
+if args == ["swift", "package", "describe", "--type", "json"]:
+    print(json.dumps(dict(products=[dict(name=name, type=dict(executable=None)) for name in products])))
+elif args == ["--find", "swift"]:
     print(os.environ["TRANSOM_TEST_SWIFT"])
-elif sys.argv[1:3] not in (["swift", "build"], ["swift", "test"]):
+elif args[:2] == ["swift", "test"]:
+    bin_path.mkdir(parents=True)
+    for name in products:
+        path = bin_path / name
+        path.write_text("fixture\\n", encoding="utf-8")
+        path.chmod(0o755)
+elif args == ["swift", "build", "--show-bin-path"]:
+    print(bin_path)
+else:
     sys.exit(2)
 ''')
         executable(shims / "python3", f'''#!{sys.executable}
@@ -110,9 +125,8 @@ else:
         test_command = ["swift", "test"]
         if plugins_present:
             test_command += ["-Xswiftc", "-plugin-path", "-Xswiftc", str(plugins)]
-        expected = [["swift", "build", "--product", "Transom"],
-                    ["swift", "build", "--product", "TransomLab"], ["--find", "swift"],
-                    test_command, ["regression-runner"]]
+        expected = [["swift", "package", "describe", "--type", "json"], ["--find", "swift"],
+                    test_command, ["swift", "build", "--show-bin-path"], ["regression-runner"]]
         if actual != expected:
             raise AssertionError(f"verify.sh commands differ: {actual!r} != {expected!r}")
         records.append({"plugins_present": plugins_present, "commands": actual})
