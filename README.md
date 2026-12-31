@@ -8,9 +8,9 @@ Transom is a menu-bar app that adds a separate title bar above ordinary macOS wi
 
 The name comes from the small window above a door or window: a *transom*.
 
-**Transom 0.2.0 (build 2) · MIT license**
+**Transom 0.2.1 (build 3) · MIT license**
 
-[Download for Apple Silicon (DMG)](https://github.com/digimaga/Transom/releases/download/v0.2.0/Transom-0.2.0-arm64.dmg) · [Build from source](#from-source) · [Verification status](#verification-status)
+[Download for Apple Silicon (DMG)](https://github.com/digimaga/Transom/releases/download/v0.2.1/Transom-0.2.1-arm64.dmg) · [Build from source](#from-source) · [Verification status](#verification-status)
 
 The DMG is for Apple Silicon Macs running macOS 14 or later. The app has an ad hoc signature and no Developer ID signature or Apple notarization. macOS may block it from opening.
 
@@ -29,9 +29,11 @@ The DMG is for Apple Silicon Macs running macOS 14 or later. The app has an ad h
 - **Appearance settings.** Choose the bar color, active-window accent, line or fill style, line thickness, and bar height from the **TR** menu.
 - **Per-app exclusions and optional launch at login.** Manage both from **TR**. The interface follows the macOS language setting, with Japanese and English support.
 
-### Experimental native drag (unreleased current source)
+**New in 0.2.1.** The bar follows the window more closely during drags and skips unnecessary redraws. Large menus load one level at a time. Open a submenu to load its entries, or choose “Show More” to continue a long list. Transom can only show entries the app exposes through Accessibility.
 
-The current source adds **TR → Drag Using the Native Mac Method (Experimental)**. It is not included in the published v0.2.0 DMG. It is off by default, and dragging uses the existing Accessibility method. When enabled, the feature requires separate macOS **Screen & System Audio Recording** permission. It does not capture or save screen images or audio. Turning the feature off does not revoke the OS permission. Change that separately in System Settings. Permission changes may require restarting Transom. If permission is absent or the method is unsupported, the existing Accessibility path is used. The native method requires a mouse-down input event and verifies that the same press is still held. Explicit session input through Accessibility is also eligible. When the option is on, Transom checks permission at launch to reduce the delay before the first drag. It checks again when you start dragging.
+### Experimental native drag
+
+**TR → Drag Using the Native Mac Method (Experimental)** is off by default, and dragging uses the existing Accessibility method. When enabled, the feature requires separate macOS **Screen & System Audio Recording** permission. It does not capture or save screen images or audio. Turning the feature off does not revoke the OS permission. Change that separately in System Settings. Permission changes may require restarting Transom. If permission is absent or the method is unsupported, the existing Accessibility path is used. The native method requires a mouse-down input event and verifies that the same press is still held. Explicit session input through Accessibility is also eligible. When the option is on, Transom checks permission at launch to reduce the delay before the first drag. It checks again when you start dragging.
 
 If the option is still unchecked after you grant permission, select it again in the TR menu. When a window moves too close to the top of the screen to fit the bar, Transom hides the bar. Move the window down to make room for it again.
 
@@ -94,7 +96,7 @@ Quit Transom from **TR** before replacing or rebuilding the app. Signature chang
 Accessibility access lets Transom read window and menu information and perform the actions you select in other apps, including saving or closing documents. Those actions are handled by the target app and can change its data.
 
 - Window titles, available document URLs, menu labels, and selection context are used in memory to identify and validate the target. Window titles can appear in the bar's tooltip.
-- Transom has no app network communication or analytics. The optional experimental native drag in the current source requests Screen & System Audio Recording permission only when the user chooses to enable it, as described above. Transom does not request Input Monitoring, record keystrokes, disable SIP, or inject code into other apps.
+- Transom does not use the network or collect analytics. Only the optional native drag feature requires Screen & System Audio Recording permission. Transom does not request Input Monitoring, record keystrokes, disable SIP, or inject code into other apps.
 - Appearance settings, enabled state, and excluded app identifiers are stored locally in macOS preferences. Runtime logs record status, numeric window IDs, and timing; they do not include document names, document URLs, menu labels, or selected text.
 - **TR → Copy Diagnostics (No Document Names)** copies version, OS, permission/capability flags, and counts to your clipboard. Nothing is uploaded automatically. The legacy private ordering API is detected for diagnostics only and is not used for current rendering; AppKit public relative ordering and a metadata check determine placement. Review the contents before sharing them.
 
@@ -121,11 +123,7 @@ For reports, see [contributing and bug reports](CONTRIBUTING.md). Remove persona
 
 ## Verification status
 
-A local automated verification of the drag and menu changes, on **2026-12-29**, passed **95 Swift tests across 17 suites** and five isolated regression groups on macOS 27.0.1 / Apple Silicon. This local result is separate from verification of the distributed v0.2.0 build.
-
-In the local build, Transom loads each submenu when you open it. Use “Show More” to reach the rest of a long list. Transom can only show entries the app exposes through Accessibility. We verified bookmark selection in Firefox 162.0.2 with a dedicated test profile.
-
-The regression groups load current production code to check AX control flow, tracking, menu requests, gestures, and Bash 3.2 compatibility without live AX actions. In the 2026-10-23 test audit, assertions detected nine selected mutations. See the [test audit ledger](docs/TEST_AUDIT.md) for scope and evidence. Hardware checks on 2026-12-12 covered individual scenarios. Earlier GUI checks on macOS 26 and 27.0.1 covered specific apps and OS versions.
+On macOS 27.0.1 (Apple Silicon), version 0.2.1 passed 105 Swift tests and 527 regression cases. We verified the app signature and launched and quit a copy from the DMG with window tracking disabled. See the [test audit ledger](docs/TEST_AUDIT.md) for earlier audits.
 
 Multiple displays, Intel hardware, and a complete acceptance rerun on macOS 27 remain unverified. See the dated [validation records](docs/VALIDATION.md) and [acceptance checklist](docs/ACCEPTANCE.md) for individual results. `BUILD_STATUS.json` is the historical 2026-09-16 build snapshot, not the current compatibility summary. `MANIFEST.sha256` is a historical checksum list matching all 41 entries at `cd11c86`; do not use it to verify current artifacts.
 
