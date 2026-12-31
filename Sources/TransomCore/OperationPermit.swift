@@ -50,6 +50,10 @@ public struct PresenceTracker: Sendable {
                                     threshold: Int = 2) -> (hidden: Set<WindowToken>, removed: Set<WindowToken>) {
         guard let observed else { return (known, []) }
         let refreshed = refreshed ?? observed
+        if known == refreshed && known == observed {
+            missing.removeAll()
+            return ([], [])
+        }
         var hidden = Set<WindowToken>(), removed = Set<WindowToken>()
         for token in known {
             if observed.contains(token) {
