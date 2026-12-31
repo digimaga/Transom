@@ -388,7 +388,9 @@ final class AppController: NSObject, NSMenuDelegate {
         return worker
     }
     private func snapshot(for token: WindowToken) -> WindowSnapshot? {
-        workers[token.pid]?.snapshots.first(where: { $0.token == token })
+        guard let snapshots = workers[token.pid]?.snapshots,
+              let index = snapshots.firstIndex(where: { $0.token == token }) else { return nil }
+        return snapshots[index]
     }
     private func valid(_ token: WindowToken) -> Bool {
         guard running, enabled, trusted, let state = workers[token.pid], !state.failed,
