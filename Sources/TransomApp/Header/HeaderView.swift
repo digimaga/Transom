@@ -125,6 +125,8 @@ final class HeaderView: NSView {
     private var menuButtons: [ActionButton] = []
     private var headings: [MenuHeading] = []
     private var currentLayout: HeaderLayout?
+    private var documentTitle: String?
+    private weak var iconSource: NSImage?
     private var focused = false
     private var accentColor: NSColor?
     private var baseColor: NSColor?
@@ -233,6 +235,8 @@ final class HeaderView: NSView {
         titleSurface.topEdgeDoubleClicked = { [weak self] in self?.onVerticalMaximize?() }
         applyMetrics()
         setAccessibilityElement(false)
+        NotificationCenter.default.addObserver(self, selector: #selector(systemColorsDidChange(_:)),
+                                               name: NSColor.systemColorsDidChangeNotification, object: nil)
     }
     required init?(coder: NSCoder) { fatalError("Programmatic UI only") }
     /// Fonts, control glyphs and icon size follow the configured bar height.
@@ -281,42 +285,78 @@ final class HeaderView: NSView {
     }
 
     func update(_ snapshot: WindowSnapshot, icon: NSImage?, focused: Bool) {
+        let firstUpdate = documentTitle == nil
+        let focusChanged = self.focused != focused
         self.focused = focused
-        appButton.title = snapshot.appName
-        if let icon { let copy = icon.copy() as? NSImage; copy?.size = NSSize(width: iconSize, height: iconSize); appButton.image = copy }
-        appButton.toolTip = String(format: NSLocalizedString("%@ のアプリメニュー", comment: "App button tooltip, e.g. 'Safari App Menu'"), snapshot.appName)
-        titleSurface.toolTip = snapshot.title.isEmpty ? snapshot.appName : "\(snapshot.appName) — \(snapshot.title)"
-        if headings != snapshot.headings {
-            headings = snapshot.headings
-            menuButtons.forEach { $0.removeFromSuperview() }
-            menuButtons = headings.dropFirst().map { heading in
-                let button = ActionButton(title: heading.title)
-                button.font = .systemFont(ofSize: fontSize)
-                button.hoverTint = NSColor.labelColor.withAlphaComponent(0.08)
-                button.menu = contextMenu
-                button.toolTip = heading.title
-                button.setAccessibilityLabel(heading.title)
-                button.invoke = { [weak self, weak button] in
-                    guard let self, let button else { return }
-                    self.onMenu?([heading], self.anchor(button.frame))
-                }
-                addSubview(button)
-                return button
-            }
+        let appNameChanged = appButton.title != snapshot.appName
+        if firstUpdate || appNameChanged {
+            appButton.title = snapshot.appName
+            appButton.toolTip = String(format: NSLocalizedString("%@ のアプリメニュー", comment: "App button tooltip, e.g. 'Safari App Menu'"), snapshot.appName)
         }
-        needsLayout = true
-        refreshTextTint()
-        needsDisplay = true
+        if appNameChanged || documentTitle != snapshot.title {
+            documentTitle = snapshot.title
+            titleSurface.toolTip = snapshot.title.isEmpty ? snapshot.appName : "\(snapshot.appName) — \(snapshot.title)"
+        }
+        updateIcon(icon)
+        let menuTitlesChanged = updateHeadings(snapshot.headings)
+        if appNameChanged || menuTitlesChanged { needsLayout = true }
+        if firstUpdate || appNameChanged || menuTitlesChanged || (focusChanged && fillWhenFocused) {
+            refreshTextTint()
+        }
+        if focusChanged { needsDisplay = true }
+    }
+    private func updateIcon(_ icon: NSImage?) {
+        guard let icon else { return }
+        let size = NSSize(width: iconSize, height: iconSize)
+        guard iconSource !== icon || appButton.image?.size != size else { return }
+        iconSource = icon
+        let copy = icon.copy() as? NSImage
+        copy?.size = size
+        appButton.image = copy
+    }
+    private func updateHeadings(_ updated: [MenuHeading]) -> Bool {
+        guard headings != updated else { return false }
+        let previous = headings.dropFirst()
+        headings = updated
+        let menuHeadings = headings.dropFirst()
+        guard !previous.elementsEqual(menuHeadings, by: { $0.title == $1.title }) else { return false }
+        menuButtons.forEach { $0.removeFromSuperview() }
+        menuButtons = menuHeadings.enumerated().map { offset, heading in
+            let button = ActionButton(title: heading.title)
+            button.font = .systemFont(ofSize: fontSize)
+            button.hoverTint = NSColor.labelColor.withAlphaComponent(0.08)
+            button.menu = contextMenu
+            button.toolTip = heading.title
+            button.setAccessibilityLabel(heading.title)
+            button.invoke = { [weak self, weak button] in
+                guard let self, let button, self.menuButtons.indices.contains(offset),
+                      self.menuButtons[offset] === button else { return }
+                self.onMenu?([self.headings[offset + 1]], self.anchor(button.frame))
+            }
+            addSubview(button)
+            return button
+        }
+        return true
     }
     /// accent nil keeps the system accent, base nil keeps the system window background. fill paints
     /// the whole focused bar in the accent; otherwise a lineWidth-point line at the top marks it
     /// (0 draws no line). height is the strip height in points.
     func setAppearance(accent: NSColor?, base: NSColor?, fill: Bool, lineWidth: CGFloat, height: CGFloat) {
+        guard accentColor != accent || baseColor != base || fillWhenFocused != fill
+            || self.lineWidth != lineWidth || stripHeight != height else { return }
         accentColor = accent
         baseColor = base
         fillWhenFocused = fill
         self.lineWidth = lineWidth
         if stripHeight != height { stripHeight = height; applyMetrics() }
+        refreshAppearance()
+    }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshAppearance()
+    }
+    @objc private func systemColorsDidChange(_ notification: Notification) { refreshAppearance() }
+    private func refreshAppearance() {
         refreshTextTint()
         needsDisplay = true
     }
@@ -333,7 +373,10 @@ final class HeaderView: NSView {
             button.attributedTitle = NSAttributedString(string: button.title, attributes:
                 [.font: button.font ?? .systemFont(ofSize: fontSize), .foregroundColor: text])
         }
-        for button in [minimizeButton, maximizeButton, closeButton] { button.normalTint = (tinted || baseColor != nil) ? text : nil }
+        let controlTint = (tinted || baseColor != nil) ? text : nil
+        for button in [minimizeButton, maximizeButton, closeButton] where button.normalTint != controlTint {
+            button.normalTint = controlTint
+        }
     }
     static func readableTextColor(on background: NSColor) -> NSColor {
         guard let color = background.usingColorSpace(.sRGB) else { return .labelColor }

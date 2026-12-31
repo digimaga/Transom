@@ -10,6 +10,7 @@ private final class MouseEventWithoutCGEvent: NSEvent {
 }
 
 @Suite(.serialized) @MainActor struct HeaderViewTests {
+    private let token = WindowToken(processInstance: UUID(), pid: 123, windowID: 7, incarnation: 1)
     private let headings = ["App", "File", "Edit", "View", "Window", "Help"].enumerated().map {
         MenuHeading(index: $0.offset, title: $0.element)
     }
@@ -23,11 +24,11 @@ private final class MouseEventWithoutCGEvent: NSEvent {
         return (window, header)
     }
 
-    private func snapshot() -> WindowSnapshot {
-        WindowSnapshot(token: WindowToken(processInstance: UUID(), pid: 123, windowID: 7, incarnation: 1),
-                       appName: "Test", title: "Document",
+    private func snapshot(appName: String = "Test", title: String = "Document",
+                          headings: [MenuHeading]? = nil, observedAt: Double = 1) -> WindowSnapshot {
+        WindowSnapshot(token: token, appName: appName, title: title,
                        focused: true, minimized: false, fullscreen: false, modal: false,
-                       eligible: true, headings: headings, observedAt: 1)
+                       eligible: true, headings: headings ?? self.headings, observedAt: observedAt)
     }
 
     private func event(_ type: NSEvent.EventType, at point: NSPoint, in window: NSWindow,
@@ -82,6 +83,87 @@ private final class MouseEventWithoutCGEvent: NSEvent {
         #expect(Set(received.flatMap { $0 }) == Set(headings.dropFirst()))
         #expect(received.flatMap { $0 }.count == headings.count - 1)
         #expect(window.contentView === header)
+    }
+
+    @Test func indexOnlyUpdateReusesMenuButtonsAndDeliversCurrentHeadingsAsWidthChanges() throws {
+        let (window, header) = makeWindow(width: 420)
+        header.update(snapshot(), icon: nil, focused: true)
+        header.layoutSubtreeIfNeeded()
+        let originalButtons = buttons(header)
+        let app = try #require(originalButtons.first)
+        let overflow = try #require(originalButtons.first { $0.title == "»" })
+        let file = try #require(originalButtons.first { $0.title == "File" })
+        let updated = headings.map { MenuHeading(index: $0.index + 10, title: $0.title) }
+        header.update(snapshot(headings: updated), icon: nil, focused: true)
+        #expect(originalButtons.elementsEqual(buttons(header), by: { $0 === $1 }))
+        #expect(!header.needsLayout)
+
+        var received: [[MenuHeading]] = []
+        header.onMenu = { selected, _ in received.append(selected) }
+        app.performClick(nil)
+        file.performClick(nil)
+        overflow.performClick(nil)
+        #expect(received == [[updated[0]], [updated[1]], Array(updated.dropFirst(4))])
+
+        window.setContentSize(NSSize(width: 700, height: 30))
+        header.layoutSubtreeIfNeeded()
+        #expect(overflow.isHidden)
+        let help = try #require(buttons(header).first { $0.title == "Help" })
+        #expect(!help.isHidden)
+        help.performClick(nil)
+        #expect(received.last == [updated[5]])
+    }
+
+    @Test func timestampOnlyUpdateKeepsIconAndLayoutWhileTextUpdatesOnReveal() throws {
+        let (window, header) = makeWindow()
+        let icon = NSImage(size: NSSize(width: 32, height: 32))
+        header.update(snapshot(), icon: icon, focused: true)
+        header.layoutSubtreeIfNeeded()
+        let app = try #require(buttons(header).first)
+        let firstImage = try #require(app.image)
+        let surface = header.subviews[1]
+        let firstTooltip = app.toolTip
+        #expect(app.title == "Test")
+        #expect(firstTooltip?.contains("Test") == true)
+        #expect(surface.toolTip == "Test — Document")
+        header.displayIfNeeded()
+        #expect(!header.needsDisplay)
+
+        header.update(snapshot(observedAt: 2), icon: icon, focused: true)
+        #expect(app.image === firstImage)
+        #expect(!header.needsLayout)
+        #expect(!header.needsDisplay)
+
+        header.isHidden = true
+        header.update(snapshot(title: "Renamed"), icon: icon, focused: true)
+        #expect(surface.toolTip == "Test — Renamed")
+        header.update(snapshot(appName: "Other", title: ""), icon: icon, focused: true)
+        header.isHidden = false
+        #expect(app.title == "Other")
+        #expect(app.toolTip?.contains("Other") == true)
+        #expect(surface.toolTip == "Other")
+        #expect(window.contentView === header)
+    }
+
+    @Test func iconCopyUpdatesOnSourceOrSizeChangeAndSurvivesNil() throws {
+        let (_, header) = makeWindow()
+        let first = NSImage(size: NSSize(width: 32, height: 32))
+        let second = NSImage(size: first.size)
+        header.update(snapshot(), icon: first, focused: true)
+        let app = try #require(buttons(header).first)
+        let firstCopy = try #require(app.image)
+        #expect(firstCopy !== first)
+        #expect(firstCopy.size == NSSize(width: 16, height: 16))
+
+        header.update(snapshot(), icon: second, focused: true)
+        let secondCopy = try #require(app.image)
+        #expect(secondCopy !== firstCopy)
+        header.setAppearance(accent: nil, base: nil, fill: false, lineWidth: 2, height: 38)
+        header.update(snapshot(), icon: nil, focused: true)
+        #expect(app.image === secondCopy)
+        header.update(snapshot(), icon: second, focused: true)
+        #expect(app.image?.size == NSSize(width: 18, height: 18))
+        #expect(second.size == NSSize(width: 32, height: 32))
     }
 
     @Test func threeControlsInvokeOnlyTheirOwnCallbacks() {
