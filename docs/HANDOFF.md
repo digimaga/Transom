@@ -1,6 +1,6 @@
 # Mac実機への引き継ぎ
 
-Transom 0.2.1（ビルド3）の配布先は [Apple Silicon用DMG](https://github.com/digimaga/Transom/releases/download/v0.2.1/Transom-0.2.1-arm64.dmg)。最新のビルド・自動テスト・実機確認の結果と条件は [検証記録](VALIDATION.md) を参照する。2026-12-12の監査54件の判定は [独立レビュー台帳](audit/review.md)、同日の個別実機確認は検証記録にある。
+Transom 0.2.2（ビルド4）の配布先は [Apple Silicon用DMG](https://github.com/digimaga/Transom/releases/download/v0.2.2/Transom-0.2.2-arm64.dmg)。最新のビルド・自動テスト・実機確認の結果と条件は [検証記録](VALIDATION.md) を参照する。2026-12-12の監査54件の判定は [独立レビュー台帳](audit/review.md)、同日の個別実機確認は検証記録にある。
 
 版やOS、端末が変わったら下の手順で確認し、実施結果と未確認の範囲を [検証記録](VALIDATION.md) と [受入表](ACCEPTANCE.md) に記録する。
 

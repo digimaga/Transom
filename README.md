@@ -8,9 +8,9 @@ Transom is a menu-bar app that adds a separate title bar above ordinary macOS wi
 
 The name comes from the small window above a door or window: a *transom*.
 
-**Transom 0.2.1 (build 3) · MIT license**
+**Transom 0.2.2 (build 4) · MIT license**
 
-[Download for Apple Silicon (DMG)](https://github.com/digimaga/Transom/releases/download/v0.2.1/Transom-0.2.1-arm64.dmg) · [Build from source](#from-source) · [Verification status](#verification-status)
+[Download for Apple Silicon (DMG)](https://github.com/digimaga/Transom/releases/download/v0.2.2/Transom-0.2.2-arm64.dmg) · [Build from source](#from-source) · [Verification status](#verification-status)
 
 The DMG is for Apple Silicon Macs running macOS 14 or later. The app has an ad hoc signature and no Developer ID signature or Apple notarization. macOS may block it from opening.
 
@@ -29,7 +29,9 @@ The DMG is for Apple Silicon Macs running macOS 14 or later. The app has an ad h
 - **Appearance settings.** Choose the bar color, active-window accent, line or fill style, line thickness, and bar height from the **TR** menu.
 - **Per-app exclusions and optional launch at login.** Manage both from **TR**. The interface follows the macOS language setting, with Japanese and English support.
 
-**New in 0.2.1.** The bar follows the window more closely during drags and skips unnecessary redraws. Large menus load one level at a time. Open a submenu to load its entries, or choose “Show More” to continue a long list. Transom can only show entries the app exposes through Accessibility.
+**New in 0.2.2.** Transom does less work when checking many windows from the same app. It still checks the window ID and focus before acting.
+
+Large menus load one level at a time. Open a submenu to load its entries, or choose “Show More” to continue a long list. Transom can only show entries the app exposes through Accessibility.
 
 ### Experimental native drag
 
@@ -123,7 +125,7 @@ For reports, see [contributing and bug reports](CONTRIBUTING.md). Remove persona
 
 ## Verification status
 
-On macOS 27.0.1 (Apple Silicon), version 0.2.1 passed 105 Swift tests and 527 regression cases. We verified the app signature and launched and quit a copy from the DMG with window tracking disabled. See the [test audit ledger](docs/TEST_AUDIT.md) for earlier audits.
+On macOS 27.0.1 (Apple Silicon), version 0.2.2 passed 105 Swift tests and 527 regression cases. We verified the app signature and launched and quit a copy from the DMG with window tracking disabled. See the [test audit ledger](docs/TEST_AUDIT.md) for earlier audits.
 
 Multiple displays, Intel hardware, and a complete acceptance rerun on macOS 27 remain unverified. See the dated [validation records](docs/VALIDATION.md) and [acceptance checklist](docs/ACCEPTANCE.md) for individual results. `BUILD_STATUS.json` is the historical 2026-09-16 build snapshot, not the current compatibility summary. `MANIFEST.sha256` is a historical checksum list matching all 41 entries at `cd11c86`; do not use it to verify current artifacts.
 
