@@ -25,8 +25,7 @@ private final class MouseEventWithoutCGEvent: NSEvent {
 
     private func snapshot() -> WindowSnapshot {
         WindowSnapshot(token: WindowToken(processInstance: UUID(), pid: 123, windowID: 7, incarnation: 1),
-                       appName: "Test", bundleIdentifier: nil, title: "Document",
-                       frame: Rect(x: 100, y: 100, width: 600, height: 400),
+                       appName: "Test", title: "Document",
                        focused: true, minimized: false, fullscreen: false, modal: false,
                        eligible: true, headings: headings, observedAt: 1)
     }

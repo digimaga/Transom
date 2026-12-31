@@ -12,15 +12,13 @@ struct ApplicationDescriptor {
 struct WindowSnapshot {
     let token: WindowToken
     let appName: String
-    let bundleIdentifier: String?
     let title: String
-    let frame: Rect
     let focused: Bool
     let minimized: Bool
     let fullscreen: Bool
     let modal: Bool
     let eligible: Bool
-    let headings: [MenuHeading]
+    var headings: [MenuHeading]
     let observedAt: TimeInterval
 }
 

@@ -302,8 +302,7 @@ __CONTROLLER_METHODS__
                                                bundleIdentifier: nil, launchDate: nil)
         let worker = AXAppWorker(descriptor: descriptor)
         let token = WindowToken(processInstance: descriptor.instance, pid: pid, windowID: id, incarnation: 1)
-        let snapshot = WindowSnapshot(token: token, appName: "Fixture", bundleIdentifier: nil,
-                                      title: "Fixture", frame: frame, focused: true,
+        let snapshot = WindowSnapshot(token: token, appName: "Fixture", title: "Fixture", focused: true,
                                       minimized: false, fullscreen: false, modal: false,
                                       eligible: true, headings: [], observedAt: ProcessInfo.processInfo.systemUptime)
         controller.add(worker, snapshots: [snapshot])
@@ -322,8 +321,7 @@ __CONTROLLER_METHODS__
         -> (WindowToken, HeaderPanel) {
         let token = WindowToken(processInstance: worker.descriptor.instance, pid: pid,
                                 windowID: id, incarnation: 2)
-        let snapshot = WindowSnapshot(token: token, appName: "Fixture", bundleIdentifier: nil,
-                                      title: "Other", frame: frame, focused: false,
+        let snapshot = WindowSnapshot(token: token, appName: "Fixture", title: "Other", focused: false,
                                       minimized: false, fullscreen: false, modal: false,
                                       eligible: true, headings: [], observedAt: ProcessInfo.processInfo.systemUptime)
         controller.workerState(pid)?.snapshots.append(snapshot)
@@ -679,8 +677,8 @@ __CONTROLLER_METHODS__
         let newWorker = AXAppWorker(descriptor: descriptor)
         let other = WindowToken(processInstance: descriptor.instance, pid: descriptor.pid, windowID: 900, incarnation: 1)
         let frame = Rect(x: 100, y: 100, width: 400, height: 300)
-        let snapshot = WindowSnapshot(token: other, appName: "Other", bundleIdentifier: nil, title: "Other",
-                                      frame: frame, focused: false, minimized: false, fullscreen: false, modal: false,
+        let snapshot = WindowSnapshot(token: other, appName: "Other", title: "Other",
+                                      focused: false, minimized: false, fullscreen: false, modal: false,
                                       eligible: true, headings: [], observedAt: ProcessInfo.processInfo.systemUptime)
         different.add(newWorker, snapshots: [snapshot])
         WindowServer.windows[other.windowID] = window(other.windowID, other.pid, frame)
@@ -792,8 +790,7 @@ __CONTROLLER_METHODS__
               "current scan failure only marks failed and renders")
         let (second, _) = addSecond(controller, worker: replacement,
                                     frame: Rect(x: 600, y: 30, width: 400, height: 300))
-        let next = WindowSnapshot(token: second, appName: "New", bundleIdentifier: nil,
-                                  title: "New", frame: Rect(x: 100, y: 100, width: 400, height: 300),
+        let next = WindowSnapshot(token: second, appName: "New", title: "New",
                                   focused: true, minimized: false, fullscreen: false, modal: false,
                                   eligible: true, headings: [], observedAt: ProcessInfo.processInfo.systemUptime)
         controller.scanFixture(token.pid)

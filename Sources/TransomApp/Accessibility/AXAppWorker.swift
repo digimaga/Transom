@@ -86,7 +86,6 @@ final class AXAppWorker {
         let focused = try? AX.element(AX.value(application, kAXFocusedWindowAttribute, budget: budget))
         let focusedID = focused.flatMap { try? AX.windowID($0) }
         var seen = Set<WindowToken>()
-        var hidden = Set<WindowToken>()
         var complete = true
         let attributes = [kAXTitleAttribute, kAXRoleAttribute, kAXSubroleAttribute,
                           kAXPositionAttribute, kAXSizeAttribute, kAXMinimizedAttribute,
@@ -115,7 +114,10 @@ final class AXAppWorker {
                 let token: WindowToken
                 if let old, CFEqual(old.element, element) { token = old.token }
                 else {
-                    if let old { unobserveWindow(old.element) }
+                    if let old {
+                        unobserveWindow(old.element)
+                        seen.remove(old.token)
+                    }
                     nextIncarnation &+= 1
                     token = WindowToken(processInstance: descriptor.instance, pid: descriptor.pid,
                                         windowID: id, incarnation: nextIncarnation)
@@ -127,8 +129,7 @@ final class AXAppWorker {
                 let modal = (values["AXModal"] as? NSNumber)?.boolValue ?? false
                 let standard = (values[kAXRoleAttribute] as? String) == kAXWindowRole &&
                                (values[kAXSubroleAttribute] as? String) == kAXStandardWindowSubrole
-                let snapshot = WindowSnapshot(token: token, appName: descriptor.name,
-                    bundleIdentifier: descriptor.bundleIdentifier, title: title, frame: frame,
+                let snapshot = WindowSnapshot(token: token, appName: descriptor.name, title: title,
                     focused: focusedID == id,
                     minimized: (values[kAXMinimizedAttribute] as? NSNumber)?.boolValue ?? false,
                     fullscreen: (values["AXFullScreen"] as? NSNumber)?.boolValue ?? false,
@@ -143,12 +144,14 @@ final class AXAppWorker {
                 if ProcessInfo.processInfo.systemUptime >= budget.deadline { break }
             }
         }
-        let known = Set(records.values.map(\.token))
-        let listed = Set(records.values.compactMap { record in
-            elements.contains { CFEqual($0, record.element) } ? record.token : nil
-        })
+        // Refreshed records already came from this list. Match the older records by AX reference.
+        var known = seen
+        var listed = seen
+        for record in records.values where !seen.contains(record.token) {
+            known.insert(record.token)
+            if elements.contains(where: { CFEqual($0, record.element) }) { listed.insert(record.token) }
+        }
         let changes = presence.reconcile(known: known, observed: listed, refreshed: seen)
-        hidden.formUnion(changes.hidden)
         for token in changes.removed {
             if let old = records.removeValue(forKey: token.windowID) { unobserveWindow(old.element) }
         }
@@ -157,13 +160,8 @@ final class AXAppWorker {
                 let fresh = try readHeadings(budget: budget)
                 if fresh != headings {
                     headings = fresh
-                    for (id, record) in records {
-                        let old = record.snapshot
-                        let snapshot = WindowSnapshot(token: old.token, appName: old.appName,
-                            bundleIdentifier: old.bundleIdentifier, title: old.title, frame: old.frame,
-                            focused: old.focused, minimized: old.minimized, fullscreen: old.fullscreen,
-                            modal: old.modal, eligible: old.eligible, headings: fresh, observedAt: old.observedAt)
-                        records[id] = Record(token: record.token, element: record.element, snapshot: snapshot)
+                    for id in records.keys {
+                        records[id]?.snapshot.headings = fresh
                     }
                 }
                 if fresh.isEmpty {
@@ -179,7 +177,7 @@ final class AXAppWorker {
         }
         menus = menus.filter { $0.value.permit.isValid() }
         return ApplicationScan(instance: descriptor.instance, windows: records.values.map(\.snapshot),
-                               hidden: hidden, complete: complete)
+                               hidden: changes.hidden, complete: complete)
     }
 
     func exactRecord(_ token: WindowToken) throws -> Record {

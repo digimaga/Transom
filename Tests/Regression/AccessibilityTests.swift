@@ -48,8 +48,7 @@ private enum AXRegression {
         application.fields[kAXFocusedWindowAttribute] = window.reference
         application.fields[kAXWindowsAttribute] = [window.reference] as NSArray
         application.fields[kAXFocusedUIElementAttribute] = window.reference
-        let snapshot = WindowSnapshot(token: token, appName: "Fixture", bundleIdentifier: nil,
-                                      title: "Document", frame: AXFixture.frameValue,
+        let snapshot = WindowSnapshot(token: token, appName: "Fixture", title: "Document",
                                       focused: true, minimized: false, fullscreen: false,
                                       modal: false, eligible: true, headings: [], observedAt: 0)
         worker.records[777] = AXAppWorker.Record(token: token, element: window.reference,
