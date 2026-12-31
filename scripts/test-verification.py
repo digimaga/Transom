@@ -43,7 +43,8 @@ with tempfile.TemporaryDirectory() as temp:
                             capture_output=True, text=True, encoding="utf-8")
     assert result.returncode != 0 and "already exists" in result.stderr
     assert list(existing.iterdir()) == [marker] and marker.read_text(encoding="utf-8") == "unchanged"
-    for cases in [[], ["a", "b", "c", "d", "e"], ["a", "b", "c", "d", "e", "e"]]:
+    cases = [f"case{i}" for i in range(runner.EXPECTED_CASES["menu"])]
+    for cases in [[], cases[:-1], cases[:-1] + [cases[0]]]:
         output = "".join(f"CASE menu {case}\n" for case in cases)
         output += f"RESULT menu passed={len(cases)} total={len(cases)}\n"
         try:
