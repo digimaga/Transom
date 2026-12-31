@@ -59,17 +59,14 @@ private extension NSEvent {
     var mouseScreenLocation: NSPoint? { cgEvent?.unflippedLocation }
 }
 
-/// The empty stretch after the menus: the handle for dragging the window. It shows no text on purpose;
-/// the window's own title bar and the app's tabs already name the document, and the app name sits at the
-/// left of the bar. The tool tip still carries "app — title" for anyone who hovers.
-private final class DragSurface: NSView {
-    var began: ((NSPoint, NSEvent) -> Void)?
-    var moved: (() -> Void)?
-    var ended: ((NSPoint?) -> Void)?
+class GestureSurface: NSView {
+    var onDragBegan: ((NSPoint, NSEvent) -> Void)?
+    var onDragMoved: (() -> Void)?
+    var onDragEnded: ((NSPoint?) -> Void)?
     /// Windows-style: a double click on the empty stretch toggles maximize instead of starting a drag.
-    var doubleClicked: (() -> Void)?
+    var onMaximize: (() -> Void)?
     /// Double click in the top edge band (like the Windows top border): vertical maximize instead.
-    var topEdgeDoubleClicked: (() -> Void)?
+    var onVerticalMaximize: (() -> Void)?
     private var gesture = TitleBarGesture()
     private var mouseDownPoint = NSPoint.zero
     private var mouseDownScreenPoint = NSPoint.zero
@@ -78,7 +75,6 @@ private final class DragSurface: NSView {
     override var isFlipped: Bool { true }
     override init(frame frameRect: NSRect) { super.init(frame: frameRect) }
     required init?(coder: NSCoder) { fatalError("Programmatic UI only") }
-    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func shouldDelayWindowOrdering(for event: NSEvent) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
@@ -103,18 +99,25 @@ private final class DragSurface: NSView {
         for action in actions {
             switch action {
             case .beginDrag:
-                if let mouseDownEvent { began?(mouseDownScreenPoint, mouseDownEvent) }
-            case .moveDrag: moved?()
-            case .endDrag: ended?(releasePoint)
+                if let mouseDownEvent { onDragBegan?(mouseDownScreenPoint, mouseDownEvent) }
+            case .moveDrag: onDragMoved?()
+            case .endDrag: onDragEnded?(releasePoint)
             case .doubleClick:
-                if pendingTopEdgeDoubleClick { topEdgeDoubleClicked?() }
-                else { doubleClicked?() }
+                if pendingTopEdgeDoubleClick { onVerticalMaximize?() }
+                else { onMaximize?() }
             }
         }
     }
 }
 
-final class HeaderView: NSView {
+/// The empty stretch after the menus: the handle for dragging the window. It shows no text on purpose;
+/// the window's own title bar and the app's tabs already name the document, and the app name sits at the
+/// left of the bar. The tool tip still carries "app — title" for anyone who hovers.
+private final class DragSurface: GestureSurface {
+    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
+}
+
+final class HeaderView: GestureSurface {
     private let appButton = ActionButton(title: "")
     private let titleSurface = DragSurface(frame: .zero)
     private let overflowButton = ActionButton(title: "»")
@@ -136,11 +139,6 @@ final class HeaderView: NSView {
     /// The header strip occupies the top of the view; the rest is the backfill band that runs on behind
     /// the target window and shows only through its rounded corners. Its height is user-configurable.
     private var stripHeight = CGFloat(Geometry.headerHeight)
-    private var gesture = TitleBarGesture()
-    private var mouseDownPoint = NSPoint.zero
-    private var mouseDownScreenPoint = NSPoint.zero
-    private var mouseDownEvent: NSEvent?
-    private var pendingTopEdgeDoubleClick = false
     /// Text, glyphs and the app icon scale modestly with the bar height.
     private var fontSize: CGFloat { min(14, max(11, (stripHeight * 0.42).rounded(.down))) }
     private var symbolSize: CGFloat { min(13, max(10, (stripHeight * 0.37).rounded(.down))) }
@@ -149,13 +147,7 @@ final class HeaderView: NSView {
     private var controlButtons: [(button: ActionButton, symbol: String, label: String)] = []
     var onMenu: (([MenuHeading], NSPoint) -> Void)?
     var onActivate: (() -> Void)?
-    var onDragBegan: ((NSPoint, NSEvent) -> Void)?
-    var onDragMoved: (() -> Void)?
-    var onDragEnded: ((NSPoint?) -> Void)?
     var onMinimize: (() -> Void)?
-    var onMaximize: (() -> Void)?
-    /// Windows-style vertical maximize: a double click in the bar's top edge band.
-    var onVerticalMaximize: (() -> Void)?
     var onClose: (() -> Void)?
     var onReserveSpace: (() -> Void)?
     var onExclude: (() -> Void)?
@@ -184,7 +176,6 @@ final class HeaderView: NSView {
     @objc private func contextReserveSpace() { onReserveSpace?() }
     @objc private func contextExclude() { onExclude?() }
 
-    override var isFlipped: Bool { true }
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         addSubview(appButton)
@@ -228,11 +219,11 @@ final class HeaderView: NSView {
             let rest = Array(self.headings.dropFirst().dropFirst(layout.visibleMenuCount))
             if !rest.isEmpty { self.onMenu?(rest, self.anchor(self.overflowButton.frame)) }
         }
-        titleSurface.began = { [weak self] point, event in self?.onDragBegan?(point, event) }
-        titleSurface.moved = { [weak self] in self?.onDragMoved?() }
-        titleSurface.ended = { [weak self] point in self?.onDragEnded?(point) }
-        titleSurface.doubleClicked = { [weak self] in self?.onMaximize?() }
-        titleSurface.topEdgeDoubleClicked = { [weak self] in self?.onVerticalMaximize?() }
+        titleSurface.onDragBegan = { [weak self] point, event in self?.onDragBegan?(point, event) }
+        titleSurface.onDragMoved = { [weak self] in self?.onDragMoved?() }
+        titleSurface.onDragEnded = { [weak self] point in self?.onDragEnded?(point) }
+        titleSurface.onMaximize = { [weak self] in self?.onMaximize?() }
+        titleSurface.onVerticalMaximize = { [weak self] in self?.onVerticalMaximize?() }
         applyMetrics()
         setAccessibilityElement(false)
         NotificationCenter.default.addObserver(self, selector: #selector(systemColorsDidChange(_:)),
@@ -250,40 +241,6 @@ final class HeaderView: NSView {
         }
         needsLayout = true
     }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func shouldDelayWindowOrdering(for event: NSEvent) -> Bool { true }
-    override func mouseDown(with event: NSEvent) {
-        NSApp.preventWindowOrdering()
-        guard let window else { return }
-        mouseDownPoint = event.locationInWindow
-        mouseDownScreenPoint = event.mouseScreenLocation ?? window.convertPoint(toScreen: mouseDownPoint)
-        mouseDownEvent = event
-        // Flipped view: a small y is the top edge band, treated like the Windows top border.
-        pendingTopEdgeDoubleClick = convert(event.locationInWindow, from: nil).y <= topEdgeBand
-        dispatch(gesture.mouseDown(clickCount: event.clickCount))
-    }
-    override func mouseDragged(with event: NSEvent) {
-        dispatch(gesture.mouseDragged(distance: hypot(event.locationInWindow.x - mouseDownPoint.x,
-                                                       event.locationInWindow.y - mouseDownPoint.y)))
-    }
-    override func mouseUp(with event: NSEvent) {
-        dispatch(gesture.mouseUp(), releasePoint: event.mouseScreenLocation)
-        mouseDownEvent = nil
-    }
-    private func dispatch(_ actions: [TitleBarGesture.Action], releasePoint: NSPoint? = nil) {
-        for action in actions {
-            switch action {
-            case .beginDrag:
-                if let mouseDownEvent { onDragBegan?(mouseDownScreenPoint, mouseDownEvent) }
-            case .moveDrag: onDragMoved?()
-            case .endDrag: onDragEnded?(releasePoint)
-            case .doubleClick:
-                if pendingTopEdgeDoubleClick { onVerticalMaximize?() }
-                else { onMaximize?() }
-            }
-        }
-    }
-
     func update(_ snapshot: WindowSnapshot, icon: NSImage?, focused: Bool) {
         let firstUpdate = documentTitle == nil
         let focusChanged = self.focused != focused
